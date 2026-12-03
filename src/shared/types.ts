@@ -36,6 +36,10 @@ export interface Scene {
   mark?: SceneMark
   /** 标记来源：手动点选，或按"自动把短片算花絮"的规则 */
   markSource?: 'manual' | 'auto'
+  /** AI 分类的项目 ID（可选，来自 SqliteStore） */
+  projectId?: number | null
+  /** AI 生成的摘要（可选） */
+  summary?: string | null
 }
 
 export interface TopApp {
