@@ -45,6 +45,7 @@ import { SettingsStore } from './settings'
 import { registerShortcuts, type ShortcutResult } from './shortcuts'
 import { DayStore, localDate } from './store'
 import { WriteBuffer } from './store/buffer'
+import { migrate, needsMigration, formatMigrationResult } from './store/migration'
 import { createTray, type TrayHandle } from './tray'
 import { bindMaximizeEvents, createWindowActions } from './window-chrome'
 import type { TrayState } from './tray/tooltip'
@@ -632,6 +633,23 @@ if (app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     const root = app.getPath('userData')
+    
+    // 检查并执行 JSONL → SQLite 迁移
+    if (needsMigration(root)) {
+      console.log('[dayfilm] 检测到 JSONL 文件，开始迁移到 SQLite...')
+      const migrationResult = migrate(root)
+      console.log(formatMigrationResult(migrationResult))
+      
+      if (!migrationResult.success) {
+        dialog.showErrorBox(
+          'Dayfilm 数据迁移失败',
+          `无法将历史数据迁移到新格式。\n\n错误：${migrationResult.errors[0]?.message || '未知错误'}\n\n应用将继续启动，但可能无法访问历史数据。`
+        )
+      } else if (migrationResult.migratedSamples > 0) {
+        console.log(`[dayfilm] 迁移成功：${migrationResult.migratedDays} 天，${migrationResult.migratedSamples} 条采样`)
+      }
+    }
+    
     settings = new SettingsStore(root)
     notes = new NotesStore(root)
     marks = new MarksStore(root)

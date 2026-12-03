@@ -1,0 +1,142 @@
+# Dayfilm AI 项目 MVP 实施状态报告
+
+**执行方：** aipai-claude/claude-opus-5-5  
+**开始时间：** 2026-12-04 01:14 UTC+8  
+**工作区：** `D:\core\workspace\mine\github_mine\dayfilm-ai-mvp`  
+**分支：** `feature/ai-project-mvp`  
+
+---
+
+## 基线检查（已完成）
+
+**时间：** 2026-12-04 01:14  
+**状态：** ✅ 通过
+
+### 验证结果
+
+```powershell
+npm install --ignore-scripts  # 成功（better-sqlite3 使用预构建二进制）
+npm run typecheck             # 通过
+npm test                      # 748 个测试全部通过
+npm run build                 # 成功
+```
+
+### 基线说明
+
+- Node.js: v22.19.0
+- Electron: 45.6.1
+- 现有测试数量: 748 个（57 个测试文件）
+- `better-sqlite3` 已安装且测试通过（使用预构建二进制，无需 Python）
+- `src/main/store/sqlite.ts` 已实现基础 Schema 和方法
+- `tests/main/sqlite.test.ts` 有 16 个单元测试
+
+### 技术决策 - Python 依赖问题
+
+**问题：** `npm ci` 尝试从源码编译 `better-sqlite3`，失败因缺少 Python  
+**解决方案：** 使用 `npm install --ignore-scripts` 跳过构建脚本，依赖预构建二进制  
+**验证：** 所有 sqlite 测试通过，证明预构建二进制可用  
+**后续处理：** 生产打包时需确保 `electron-builder` 正确打包预构建二进制
+
+---
+
+## 阶段实施计划
+
+按设计文档 `AI-PROJECT-DESIGN.md` 的 Week 1-4 实施，分以下阶段：
+
+### Phase 1: JSONL → SQLite 迁移（Day 3-4）
+- [ ] 实现迁移逻辑
+- [ ] 备份机制
+- [ ] 失败回退
+- [ ] 迁移测试
+
+### Phase 2: 截图采集（Day 5-7）
+- [ ] 截图库选型
+- [ ] 窗口级截图实现
+- [ ] 截图存储与关联
+- [ ] 截图失败处理
+
+### Phase 3: AI 服务层（Day 8-12）
+- [ ] Ollama 连接与健康检查
+- [ ] 项目分类（异步队列）
+- [ ] 摘要生成
+- [ ] 降级策略
+
+### Phase 4: 采集协调（Day 13-14）
+- [ ] CaptureCoordinator 实现
+- [ ] 与现有 ingest 集成
+- [ ] 暂停/恢复/退出
+
+### Phase 5: UI 设置与项目管理（Day 15-17）
+- [ ] 设置页 AI 分区
+- [ ] 项目 CRUD UI
+- [ ] IPC 通道
+- [ ] 配置持久化
+
+### Phase 6: HUD 更新（Day 18-19）
+- [ ] HUD 显示项目与摘要
+- [ ] 状态订阅
+- [ ] 布局调整
+
+### Phase 7: 主窗口（Day 20-21）
+- [ ] 镜头列表项目列
+- [ ] 项目筛选
+- [ ] 摘要显示
+
+### Phase 8: 测试与文档（Day 22-28）
+- [ ] 单元测试
+- [ ] 集成测试
+- [ ] 性能测试
+- [ ] 文档更新
+
+---
+
+## 进度记录
+
+### 2026-12-04 01:14 - 基线验证完成
+
+**提交：** 无（基线检查）  
+**状态：** ✅ 基线通过  
+**下一步：** 开始 Phase 1 - JSONL 迁移实现
+
+---
+
+## 技术决策记录
+
+### 决策 1: better-sqlite3 安装方式
+
+**背景：** `npm ci` 尝试编译原生模块但系统缺少 Python  
+**选项：**
+1. 安装 Python 3.x
+2. 使用 `--ignore-scripts` + 预构建二进制
+3. 切换到纯 JS 实现（如 `sql.js`）
+
+**决定：** 选项 2 - 使用预构建二进制  
+**理由：**
+- better-sqlite3 官方提供预构建二进制，支持 Electron 45
+- 测试证明预构建版本工作正常
+- 避免引入 Python 依赖到构建环境
+- 保持同步 API 的性能优势
+
+**影响：**
+- CI/CD 需使用 `npm install --ignore-scripts` 或配置忽略
+- 生产打包需验证预构建二进制正确打包
+
+---
+
+## 阻塞与风险
+
+**当前阻塞：** 无
+
+**已知风险：**
+1. 截图库可能不支持窗口级截图（待 Phase 2 验证）
+2. Ollama 本地推理延迟可能超出目标（待 Phase 3 实测）
+3. 迁移大量 JSONL 文件性能未知（待 Phase 1 性能测试）
+
+---
+
+## 下一步行动
+
+1. 阅读现有 `DayStore` 和 JSONL 格式
+2. 实现 JSONL → SQLite 迁移逻辑
+3. 编写迁移测试（坏行、重复、回退）
+4. 提交 Phase 1
