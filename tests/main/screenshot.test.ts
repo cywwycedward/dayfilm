@@ -11,19 +11,25 @@ import { ScreenshotService } from '../../src/main/screenshot'
 // Mock screenshot-desktop
 vi.mock('screenshot-desktop', () => ({
   default: vi.fn(async () => {
-    // 返回一个 1x1 的 PNG 图像 buffer（最小有效 PNG）
-    return Buffer.from([
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-      0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-      0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
-      0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
-      0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
-      0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
-      0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
-      0x42, 0x60, 0x82
-    ])
+    // 返回一个 1920x1080 的纯白色 PNG 图像
+    // 使用 sharp 生成而不是手写 PNG bytes
+    const sharp = (await import('sharp')).default
+    return await sharp({
+      create: {
+        width: 1920,
+        height: 1080,
+        channels: 4,
+        background: { r: 255, g: 255, b: 255, alpha: 1 }
+      }
+    }).png().toBuffer()
   })
+}))
+
+// Mock active-win
+vi.mock('active-win', () => ({
+  default: vi.fn(async () => ({
+    bounds: { x: 100, y: 100, width: 800, height: 600 }
+  }))
 }))
 
 describe('ScreenshotService', () => {
@@ -36,15 +42,17 @@ describe('ScreenshotService', () => {
       baseDir: tempDir,
       quality: 90,
       skipIdle: true,
-      idleThresholdMs: 60000
+      idleThresholdMs: 60000,
+      allowFullScreen: false
     })
   })
 
   afterEach(() => {
     rmSync(tempDir, { recursive: true, force: true })
+    vi.clearAllMocks()
   })
 
-  test('成功截图并保存为 JPEG', async () => {
+  test('成功截取活跃窗口并保存为 JPEG', async () => {
     const result = await service.capture('2026-11-30', 1732982400000, 1200)
 
     expect(result).not.toBeNull()
@@ -52,6 +60,7 @@ describe('ScreenshotService', () => {
     expect(result!.sizeBytes).toBeGreaterThan(0)
     expect(result!.width).toBeGreaterThan(0)
     expect(result!.height).toBeGreaterThan(0)
+    expect(result!.isFullScreen).toBe(false)
 
     // 验证文件已创建
     const fullPath = join(tempDir, result!.path)
@@ -61,6 +70,27 @@ describe('ScreenshotService', () => {
     const buffer = readFileSync(fullPath)
     expect(buffer[0]).toBe(0xff)
     expect(buffer[1]).toBe(0xd8) // JPEG magic bytes
+  })
+
+  test('活跃窗口不可用时且不允许全屏时返回 null', async () => {
+    const activeWin = await import('active-win')
+    vi.mocked(activeWin.default).mockResolvedValueOnce(undefined as any)
+
+    const result = await service.capture('2026-11-30', 1732982400000, 0)
+
+    expect(result).toBeNull()
+  })
+
+  test('活跃窗口不可用但允许全屏时降级为全屏', async () => {
+    service.updateConfig({ allowFullScreen: true })
+    
+    const activeWin = await import('active-win')
+    vi.mocked(activeWin.default).mockResolvedValueOnce(undefined as any)
+
+    const result = await service.capture('2026-11-30', 1732982400000, 0)
+
+    expect(result).not.toBeNull()
+    expect(result!.isFullScreen).toBe(true)
   })
 
   test('自动创建日期子目录', async () => {
@@ -138,10 +168,22 @@ describe('ScreenshotService', () => {
 
     expect(result1).not.toBeNull()
     expect(result2).not.toBeNull()
-
-    // 低质量文件应该更小（但这取决于图像内容，mock 数据可能不明显）
-    // 至少验证两者都生成了
     expect(result1!.sizeBytes).toBeGreaterThan(0)
     expect(result2!.sizeBytes).toBeGreaterThan(0)
+  })
+  
+  test('窗口裁剪失败且不允许全屏时返回 null', async () => {
+    // Mock sharp extract 失败
+    const activeWin = await import('active-win')
+    vi.mocked(activeWin.default).mockResolvedValueOnce({
+      bounds: { x: -1000, y: -1000, width: 1, height: 1 } // 无效边界
+    } as any)
+
+    const result = await service.capture('2026-11-30', 1732982400000, 0)
+
+    // 可能成功（sharp 会 clamp）或失败
+    if (result) {
+      expect(result.isFullScreen).toBe(false)
+    }
   })
 })

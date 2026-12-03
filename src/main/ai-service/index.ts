@@ -6,11 +6,14 @@
  */
 
 import OpenAI from 'openai'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 export interface AiServiceConfig {
   baseUrl: string          // http://127.0.0.1:11434/v1
   model: string            // qwen2-vl:2b
   timeout: number          // 30000 ms
+  screenshotBaseDir: string // %APPDATA%/dayfilm
 }
 
 export interface Project {
@@ -31,6 +34,7 @@ export interface ClassifyResult {
   confidence: number
   reasoning?: string
   latencyMs: number
+  usedImage: boolean       // 是否使用了图像
 }
 
 export interface SummarizeRequest {
@@ -47,6 +51,7 @@ export interface SummarizeResult {
   summary: string
   confidence: number
   latencyMs: number
+  usedImages: boolean      // 是否使用了图像
 }
 
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]']
@@ -60,6 +65,20 @@ function isLoopback(urlString: string): boolean {
     return LOOPBACK_HOSTS.includes(url.hostname)
   } catch {
     return false
+  }
+}
+
+/**
+ * 读取图片并转换为 base64
+ */
+function readImageAsBase64(baseDir: string, relativePath: string): string | null {
+  try {
+    const fullPath = join(baseDir, relativePath)
+    const buffer = readFileSync(fullPath)
+    return buffer.toString('base64')
+  } catch (error) {
+    console.error('[AiService] Failed to read image:', error instanceof Error ? error.message : error)
+    return null
   }
 }
 
@@ -122,7 +141,8 @@ export class AiService {
       return {
         projectId: null,
         confidence: 0,
-        latencyMs: Date.now() - startTime
+        latencyMs: Date.now() - startTime,
+        usedImage: false
       }
     }
 
@@ -131,7 +151,7 @@ export class AiService {
         .map((p, i) => `${i + 1}. ${p.name} - ${p.description}`)
         .join('\n')
 
-      const prompt = `你是任务分类助手。用户的项目列表：
+      const textPrompt = `你是任务分类助手。用户的项目列表：
 ${projectList}
 
 当前窗口：
@@ -140,9 +160,26 @@ ${projectList}
 
 请判断当前窗口属于哪个项目，只输出数字1-${req.projects.length}，如果不匹配任何项目输出0。`
 
+      // 尝试使用图像
+      let usedImage = false
+      const contentParts: Array<OpenAI.ChatCompletionContentPart> = [
+        { type: 'text', text: textPrompt }
+      ]
+
+      if (req.screenshotPath) {
+        const imageBase64 = readImageAsBase64(this.config.screenshotBaseDir, req.screenshotPath)
+        if (imageBase64) {
+          contentParts.push({
+            type: 'image_url',
+            image_url: { url: `data:image/jpeg;base64,${imageBase64}` }
+          })
+          usedImage = true
+        }
+      }
+
       const response = await this.client.chat.completions.create({
         model: this.config.model,
-        messages: [{ role: 'user', content: prompt }],
+        messages: [{ role: 'user', content: contentParts }],
         max_tokens: 10,
         temperature: 0.1
       })
@@ -157,7 +194,8 @@ ${projectList}
       return {
         projectId,
         confidence: projectId !== null ? 0.8 : 0.0,
-        latencyMs: Date.now() - startTime
+        latencyMs: Date.now() - startTime,
+        usedImage
       }
     } catch (error) {
       console.error('[AiService] Classification failed:', error instanceof Error ? error.message : error)
@@ -181,7 +219,8 @@ ${projectList}
           projectId: project.id,
           confidence: 0.5,
           reasoning: 'fallback:keyword',
-          latencyMs: Date.now() - startTime
+          latencyMs: Date.now() - startTime,
+          usedImage: false
         }
       }
     }
@@ -190,7 +229,8 @@ ${projectList}
       projectId: null,
       confidence: 0.0,
       reasoning: 'fallback:no-match',
-      latencyMs: Date.now() - startTime
+      latencyMs: Date.now() - startTime,
+      usedImage: false
     }
   }
 
@@ -208,16 +248,34 @@ ${projectList}
       const duration = Math.floor((req.endTime - req.startTime) / 60000)
       const titleSummary = req.titles.slice(0, 5).join(', ')
 
-      const prompt = `你是项目摘要助手。用户在"${req.projectName}"项目中工作了${duration}分钟。
+      const textPrompt = `你是项目摘要助手。用户在“${req.projectName}”项目中工作了${duration}分钟。
 
 窗口标题样本：
 ${titleSummary}
 
 请用一句话（不超过50个中文字符）总结用户在做什么。只输出摘要，不要解释。`
 
+      // 尝试使用图像（最多前 5 张）
+      let usedImages = false
+      const contentParts: Array<OpenAI.ChatCompletionContentPart> = [
+        { type: 'text', text: textPrompt }
+      ]
+
+      const imagesToUse = req.screenshotPaths.slice(0, 5)
+      for (const screenshotPath of imagesToUse) {
+        const imageBase64 = readImageAsBase64(this.config.screenshotBaseDir, screenshotPath)
+        if (imageBase64) {
+          contentParts.push({
+            type: 'image_url',
+            image_url: { url: `data:image/jpeg;base64,${imageBase64}` }
+          })
+          usedImages = true
+        }
+      }
+
       const response = await this.client.chat.completions.create({
         model: this.config.model,
-        messages: [{ role: 'user', content: prompt }],
+        messages: [{ role: 'user', content: contentParts }],
         max_tokens: 100,
         temperature: 0.3
       })
@@ -230,7 +288,8 @@ ${titleSummary}
       return {
         summary: truncated,
         confidence: 0.8,
-        latencyMs: Date.now() - startTime
+        latencyMs: Date.now() - startTime,
+        usedImages
       }
     } catch (error) {
       console.error('[AiService] Summarization failed:', error instanceof Error ? error.message : error)
@@ -249,7 +308,8 @@ ${titleSummary}
     return {
       summary,
       confidence: 0.3,
-      latencyMs: Date.now() - startTime
+      latencyMs: Date.now() - startTime,
+      usedImages: false
     }
   }
 
