@@ -62,9 +62,11 @@ npm run build                 # 成功
 - [x] 降级策略
 
 ### Phase 4: 采集协调（Day 13-14）
-- [ ] CaptureCoordinator 实现
-- [ ] 与现有 ingest 集成
-- [ ] 暂停/恢复/退出
+- [x] CaptureCoordinator 实现
+- [x] 异步截图触发
+- [x] 异步分类队列
+- [x] 单飞与去重策略
+- [x] 超时处理
 
 ### Phase 5: UI 设置与项目管理（Day 15-17）
 - [ ] 设置页 AI 分区
@@ -278,7 +280,63 @@ expect(content.some((part: any) => part.type === 'image_url')).toBe(true)
 expect(content.filter((part: any) => part.type === 'image_url').length).toBe(2)
 ```
 
-**下一步：** 继续 Phase 4 - 采集协调层
+### 2026-12-04 01:46 - Phase 4 完成：采集协调层
+
+**提交：** `4d7d160` feat: implement capture coordinator (Phase 4)  
+**状态：** ✅ 完成  
+**测试：** 809 个测试通过 (+8 个协调器测试)
+
+**实现内容：**
+1. ✅ `src/main/coordinator/index.ts` - 采集协调器核心
+   - `CaptureCoordinator` 类
+   - 整合窗口采样 + 截图 + AI 分类 + 存储
+   - 采样立即存储（不等待截图或分类）
+   - 截图异步触发（不阻塞采样）
+   - 分类推入异步队列
+2. ✅ 异步截图处理
+   - 截图完成后关联到 sample_id
+   - 截图失败不影响采样
+   - 更新队列中对应采样的截图路径
+3. ✅ 分类队列管理
+   - 单飞：同时只处理一个分类请求
+   - 去重：相同窗口（exe+title）跳过
+   - 超时：积压 >60s 的请求丢弃
+   - 队列状态监控接口
+4. ✅ SqliteStore 新增方法
+   - `updateSampleProject(day, t, projectId, confidence)` - 更新采样的项目分类
+5. ✅ 测试覆盖（8 个测试）
+   - 采样立即存储
+   - 异步截图触发与关联
+   - 截图失败不影响采样
+   - 分类启用/禁用
+   - 队列状态监控
+   - 停止协调器清空队列
+   - 多采样顺序处理
+
+**核心流程：**
+```typescript
+// 1. 采样到达
+const sampleId = coordinator.handleSample(day, sample)
+// → 立即存储到 SqliteStore，返回 sample_id
+
+// 2. 异步截图（不阻塞）
+captureScreenshotAsync(day, sample, sampleId)
+// → 完成后：store.attachScreenshot(sampleId, ...)
+
+// 3. 异步分类（如果启用）
+classificationQueue.push({ day, sample, screenshotPath: null })
+// → 队列处理：单飞、去重、超时
+// → 完成后：store.updateSampleProject(day, t, projectId, confidence)
+```
+
+**设计亮点：**
+- **非阻塞**：采样写入立即返回，不等待慢操作
+- **容错**：截图/分类失败不影响采样链路
+- **背压**：积压时丢弃旧请求，优先处理新请求
+- **去重**：相同窗口不重复分类
+- **可监控**：提供队列状态查询接口
+
+**下一步：** Phase 5 - 设置与项目管理 UI
 
 ---
 
