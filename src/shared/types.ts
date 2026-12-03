@@ -13,6 +13,8 @@ export interface Sample {
   projectId?: number | null
   /** AI 分类置信度（可选） */
   confidence?: number | null
+  /** AI 生成的摘要（可选） */
+  summary?: string | null
 }
 
 export type SceneKind = 'shot' | 'intermission'

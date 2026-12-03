@@ -9,6 +9,8 @@ interface RunState {
   title: string
   firstT: number
   lastT: number
+  projectId?: number | null
+  summary?: string | null
 }
 
 interface Sealed {
@@ -70,7 +72,9 @@ export class DayAggregator {
       exe: kind === 'shot' ? sample.exe : '',
       title: kind === 'shot' ? sample.title : '',
       firstT: sample.t,
-      lastT: sample.t
+      lastT: sample.t,
+      projectId: sample.projectId,
+      summary: sample.summary
     }
     if (this.firstAt === null) this.firstAt = sample.t
     this.lastT = sample.t
@@ -148,7 +152,9 @@ export class DayAggregator {
         exe: run.exe,
         title: run.title,
         seconds: Math.round(ms / 1000),
-        kind: run.kind
+        kind: run.kind,
+        projectId: run.projectId,
+        summary: run.summary
       }
     }
   }
