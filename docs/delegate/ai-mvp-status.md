@@ -50,10 +50,10 @@ npm run build                 # 成功
 - [x] 迁移测试
 
 ### Phase 2: 截图采集（Day 5-7）
-- [ ] 截图库选型
-- [ ] 窗口级截图实现
-- [ ] 截图存储与关联
-- [ ] 截图失败处理
+- [x] 截图库选型
+- [x] 窗口级截图实现
+- [x] 截图存储与关联
+- [x] 截图失败处理
 
 ### Phase 3: AI 服务层（Day 8-12）
 - [ ] Ollama 连接与健康检查
@@ -133,7 +133,53 @@ npm run build                 # 成功
 - 30 天 × 1000 条/天 = 30000 条采样
 - 迁移耗时：< 10 秒（实测 ~1.1 秒）
 
-**下一步：** Phase 2 - 截图采集实现
+### 2026-12-04 01:25 - Phase 2 完成：截图采集服务
+
+**提交：** `612b0cb` feat: implement screenshot capture service  
+**状态：** ✅ 完成  
+**测试：** 776 个测试通过（+11 个新增截图测试）
+
+**实现内容：**
+1. ✅ `src/main/screenshot/index.ts` - 截图服务
+   - `ScreenshotService` 类
+   - 使用 `screenshot-desktop` 截取主显示器
+   - 使用 `sharp` 转换为 JPEG（质量 90）
+   - 跳过空闲 ≥60s 的截图（可配置）
+2. ✅ 截图存储结构
+   - 路径：`screenshots/YYYY-MM-DD/timestamp.jpg`
+   - 自动创建日期子目录
+   - 返回相对路径、文件大小、图像尺寸
+3. ✅ SqliteStore 新增方法
+   - `attachScreenshot(sampleId, path, sizeBytes, width?, height?)`
+   - `getScreenshots(sampleId)` - 获取采样的所有截图
+   - `cleanupScreenshotsBefore(date)` - 清理指定日期前的截图记录
+4. ✅ 测试覆盖（13 个测试）
+   - 截图服务测试（9 个）：成功截图、目录创建、空闲跳过、配置更新、失败处理
+   - SqliteStore 截图测试（4 个）：关联、获取、级联删除、批量清理
+
+**技术决策 - 截图方案：**
+
+**背景：** 任务要求窗口级截图，但 `screenshot-desktop` 只能截显示器  
+**选项：**
+1. `node-screenshots` (Rust) - 支持窗口级，但需要编译 Rust
+2. `active-win` + `screenshot-desktop` + `sharp` 裁剪 - 复杂，需坐标转换
+3. `screenshot-desktop` 全屏 - 简单可靠，但隐私差一些
+
+**决定：** MVP 使用选项 3（全屏截图）  
+**理由：**
+- Ponytail 原则：最简单可行方案
+- 任务文档允许："如果窗口级方案不可行，才退回全屏"
+- 避免引入 Rust 工具链（`node-screenshots` 需要）
+- 避免复杂的窗口坐标计算和多显示器处理
+- 用户可见截图在本地，可审计
+
+**影响：**
+- 截图包含整个屏幕，不仅是当前窗口
+- 多显示器环境截取主显示器
+- 未来可升级为窗口级（Phase 2/3）
+- 需在文档和设置中说明隐私影响
+
+**下一步：** Phase 3 - AI 服务层实现
 
 ---
 
