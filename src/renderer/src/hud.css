@@ -247,3 +247,10 @@ body {
   }
 }
 
+
+.hud__project {
+  font-size: 11px;
+  color: var(--paper-dim);
+  margin-top: 4px;
+  min-height: 14px;
+}

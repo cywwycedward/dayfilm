@@ -9,6 +9,10 @@ export interface Sample {
   title: string
   /** 距最后一次用户输入的空闲毫秒数 */
   idleMs: number
+  /** AI 分类的项目 ID（可选） */
+  projectId?: number | null
+  /** AI 分类置信度（可选） */
+  confidence?: number | null
 }
 
 export type SceneKind = 'shot' | 'intermission'
@@ -84,6 +88,8 @@ export interface LiveState {
   /** 正在拍摄的镜头，空闲时为 null */
   scene: Scene | null
   day: DayRollup
+  /** 当前项目（最新采样的项目） */
+  currentProject: { id: number; name: string } | null
 }
 
 export interface ScreenplayExport {

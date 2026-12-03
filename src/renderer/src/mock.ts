@@ -232,7 +232,8 @@ export function buildMockLive(
     paused,
     now: nowMs,
     scene: last && last.kind === 'shot' ? last : null,
-    day
+    day,
+    currentProject: null
   }
 }
 

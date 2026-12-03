@@ -157,6 +157,19 @@ function liveState(): LiveState {
   const now = Date.now()
   const samples = cache.samples(date)
   const day = cache.rollup(date, now)
+  
+  // Get current project from latest sample
+  let currentProject: { id: number; name: string } | null = null
+  if (samples.length > 0) {
+    const latest = samples[samples.length - 1]
+    if (latest.projectId) {
+      const project = sqliteStore.getProject(latest.projectId)
+      if (project) {
+        currentProject = { id: project.id, name: project.name }
+      }
+    }
+  }
+  
   return {
     capturing: status.capturing,
     captureError: status.error,
@@ -164,7 +177,8 @@ function liveState(): LiveState {
     paused: isPaused(),
     now,
     scene: liveScene(samples, day, date, now),
-    day
+    day,
+    currentProject
   }
 }
 

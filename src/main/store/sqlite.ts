@@ -292,6 +292,25 @@ export class SqliteStore {
   }
   
   /**
+   * 获取单个项目
+   */
+  getProject(id: number): Project | null {
+    const stmt = this.db.prepare(`
+      SELECT 
+        id,
+        name,
+        description,
+        color,
+        created_at as createdAt,
+        updated_at as updatedAt
+      FROM projects
+      WHERE id = ? AND deleted = 0
+    `)
+    
+    return stmt.get(id) as Project | null
+  }
+  
+  /**
    * 更新项目
    */
   updateProject(id: number, name: string, description: string): void {
