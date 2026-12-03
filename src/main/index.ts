@@ -627,9 +627,7 @@ function setupPowerMonitor(): void {  powerMonitor.on('suspend', () => {
   })
 }
 
-if (!app.requestSingleInstanceLock()) {
-  app.quit()
-} else {
+if (app.requestSingleInstanceLock()) {
   app.on('second-instance', () => showWindow())
 
   app.whenReady().then(() => {
@@ -711,4 +709,6 @@ if (!app.requestSingleInstanceLock()) {
     // 常驻托盘：关窗只隐藏。托盘没建起来时退回"关完就退"，避免留下看不见的进程。
     if (!tray && process.platform !== 'darwin') app.quit()
   })
+} else {
+  app.quit()
 }
