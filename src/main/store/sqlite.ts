@@ -281,13 +281,43 @@ export class SqliteStore {
   /**
    * 关联截图到采样
    */
-  attachScreenshot(sampleId: number, path: string, sizeBytes: number): void {
+  attachScreenshot(sampleId: number, path: string, sizeBytes: number, width?: number, height?: number): void {
     const stmt = this.db.prepare(`
-      INSERT INTO screenshots (sample_id, path, size_bytes)
-      VALUES (?, ?, ?)
+      INSERT INTO screenshots (sample_id, path, size_bytes, width, height)
+      VALUES (?, ?, ?, ?, ?)
     `)
     
-    stmt.run(sampleId, path, sizeBytes)
+    stmt.run(sampleId, path, sizeBytes, width || null, height || null)
+  }
+  
+  /**
+   * 获取采样的截图
+   */
+  getScreenshots(sampleId: number): Array<{ path: string; thumbnail: string | null }> {
+    const stmt = this.db.prepare(`
+      SELECT path, thumbnail
+      FROM screenshots
+      WHERE sample_id = ?
+      ORDER BY created_at ASC
+    `)
+    
+    return stmt.all(sampleId) as Array<{ path: string; thumbnail: string | null }>
+  }
+  
+  /**
+   * 清理指定日期之前的截图记录
+   * 注意：只删除数据库记录，不删除文件（文件清理由调用方负责）
+   */
+  cleanupScreenshotsBefore(date: string): number {
+    const stmt = this.db.prepare(`
+      DELETE FROM screenshots
+      WHERE sample_id IN (
+        SELECT id FROM samples WHERE day < ?
+      )
+    `)
+    
+    const result = stmt.run(date)
+    return result.changes
   }
   
   /**

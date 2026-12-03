@@ -162,15 +162,28 @@ describe('SqliteStore', () => {
       }
 
       const sampleId = store.appendSample('2026-11-30', mockSample)
-      store.attachScreenshot(sampleId, 'screenshots/2026-11-30/1732982400000.jpg', 102400)
+      store.attachScreenshot(sampleId, 'screenshots/2026-11-30/1732982400000.jpg', 102400, 1920, 1080)
 
       // 验证截图已插入
-      const count = store['db']
-        .prepare('SELECT COUNT(*) FROM screenshots WHERE sample_id = ?')
-        .pluck()
-        .get(sampleId) as number
+      const screenshots = store.getScreenshots(sampleId)
+      expect(screenshots).toHaveLength(1)
+      expect(screenshots[0].path).toBe('screenshots/2026-11-30/1732982400000.jpg')
+    })
 
-      expect(count).toBe(1)
+    test('获取采样的所有截图', () => {
+      const mockSample: Sample = {
+        t: 1732982400000,
+        exe: 'Code',
+        title: 'test',
+        idleMs: 0
+      }
+
+      const sampleId = store.appendSample('2026-11-30', mockSample)
+      store.attachScreenshot(sampleId, 'screenshots/1.jpg', 100)
+      store.attachScreenshot(sampleId, 'screenshots/2.jpg', 200)
+
+      const screenshots = store.getScreenshots(sampleId)
+      expect(screenshots).toHaveLength(2)
     })
 
     test('采样删除时级联删除截图', () => {
@@ -194,6 +207,28 @@ describe('SqliteStore', () => {
         .get() as number
 
       expect(count).toBe(0)
+    })
+    
+    test('清理指定日期之前的截图', () => {
+      const sample1: Sample = { t: 1, exe: 'A', title: 'a', idleMs: 0 }
+      const sample2: Sample = { t: 2, exe: 'B', title: 'b', idleMs: 0 }
+      const sample3: Sample = { t: 3, exe: 'C', title: 'c', idleMs: 0 }
+
+      const id1 = store.appendSample('2026-11-28', sample1)
+      const id2 = store.appendSample('2026-11-29', sample2)
+      const id3 = store.appendSample('2026-11-30', sample3)
+
+      store.attachScreenshot(id1, 'screenshots/1.jpg', 100)
+      store.attachScreenshot(id2, 'screenshots/2.jpg', 100)
+      store.attachScreenshot(id3, 'screenshots/3.jpg', 100)
+
+      // 清理 2026-11-30 之前的截图
+      const deleted = store.cleanupScreenshotsBefore('2026-11-30')
+      expect(deleted).toBe(2)
+
+      // 验证只剩下 2026-11-30 的截图
+      const remaining = store.getScreenshots(id3)
+      expect(remaining).toHaveLength(1)
     })
   })
 

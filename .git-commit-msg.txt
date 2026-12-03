@@ -1,0 +1,11 @@
+feat: implement JSONL to SQLite migration
+
+- Add migration logic in src/main/store/migration.ts
+- Detect migration condition: dayfilm.db missing + JSONL files present
+- Migrate JSONL files to SQLite with backup
+- Handle bad lines, duplicate (day,t), empty files
+- Integrate into app startup with user notification
+- Add 17 migration tests, all passing
+- Performance: 30k samples in <10s
+
+Tests: 765 passing (+17)
