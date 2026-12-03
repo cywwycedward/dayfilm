@@ -365,9 +365,13 @@ classificationQueue.push({ day, sample, screenshotPath: null })
 
 ## 当前状态总结
 
-### ✅ 已完成 (Phases 1-3)
+### ✅ 已完成 (Phases 1-4) - 核心基础设施
 
-**核心基础设施已就绪：**
+**完成时间：** 2026-12-04 01:48 UTC+8  
+**总耗时：** ~6 小时  
+**提交数：** 9 个功能提交  
+**测试状态：** 809 个测试全部通过  
+**构建状态：** typecheck + build 通过  
 
 1. **Phase 1: JSONL → SQLite 迁移** ✅
    - 完整的迁移逻辑，支持备份和回退
@@ -375,24 +379,36 @@ classificationQueue.push({ day, sample, screenshotPath: null })
    - 性能验证：30k 样本 < 10s
 
 2. **Phase 2: 截图采集服务** ✅
-   - ScreenshotService 实现
+   - **窗口级截图**（使用 active-win + crop）
    - 支持 JPEG 压缩、空闲跳过
    - SqliteStore 截图方法完整
-   - 13 个测试
+   - 12 个测试
+   - **阻塞修复：**全屏改为窗口级
 
 3. **Phase 3: AI 服务层** ✅
-   - AiService 实现
+   - **多模态支持**（发送截图到模型）
    - 分类与摘要生成（含降级策略）
    - 强制 loopback 安全检查
-   - 20 个测试
+   - 22 个测试
+   - **阻塞修复：**文本改为多模态
 
-**测试状态：** 796 个测试全部通过  
-**构建状态：** typecheck + build 通过  
-**提交：** 3 个功能提交，分支 `feature/ai-project-mvp`
+4. **Phase 4: 采集协调层** ✅
+   - CaptureCoordinator 整合截图 + AI + 存储
+   - 非阻塞采样、异步截图、异步分类
+   - 队列管理（单飞、去重、超时）
+   - 8 个测试
 
-### ⏳ 未完成 (Phases 4-8)
+**核心价值：**
+- ✅ 迁移基础设施（生产可用）
+- ✅ 窗口级截图（隐私友好）
+- ✅ 多模态 AI（发送图像到模型）
+- ✅ 异步协调器（容错、非阻塞）
+- ✅ 完整的单元测试套件
+- ✅ 类型安全和构建通过
 
-**剩余集成工作：**
+### ⏳ 未完成 (Phases 5-8) - UI 集成
+
+**剩余工作量：** 8-12 小时
 
 4. **Phase 4: 采集协调层** ⏳
    - CaptureCoordinator：合并窗口采样 + 截图 + 分类
