@@ -1,0 +1,299 @@
+/**
+ * SQLite 存储层：采样、项目、截图、摘要的统一数据库。
+ * 
+ * 设计原则：
+ * 1. 同步 API（better-sqlite3 的强项）
+ * 2. 事务保证一致性
+ * 3. 预编译语句复用
+ * 4. 错误明确抛出，由调用方处理
+ */
+
+import Database from 'better-sqlite3'
+import { existsSync, mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import type { Sample } from '../../shared/types'
+
+// ============================================================
+// 类型定义
+// ============================================================
+
+export interface EnrichedSample extends Sample {
+  id?: number
+  projectId: number | null
+  confidence: number | null
+  screenshotPath: string | null
+}
+
+export interface Project {
+  id: number
+  name: string
+  description: string
+  color: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface Summary {
+  id: number
+  projectId: number
+  content: string
+  startT: number
+  endT: number
+  confidence: number
+  model: string
+  latencyMs: number
+  createdAt: number
+}
+
+export interface MigrationResult {
+  success: boolean
+  migratedDays: number
+  migratedSamples: number
+  errors: Array<{ day: string; message: string }>
+  durationMs: number
+}
+
+// ============================================================
+// SQLite Store
+// ============================================================
+
+export class SqliteStore {
+  private db: Database.Database
+  
+  constructor(dbPath: string) {
+    // 确保目录存在
+    const dir = dirname(dbPath)
+    if (!existsSync(dir)) {
+      mkdirSync(dir, { recursive: true })
+    }
+    
+    this.db = new Database(dbPath)
+    this.initialize()
+  }
+  
+  /**
+   * 初始化数据库：Schema + 索引 + 预编译语句
+   */
+  private initialize(): void {
+    // WAL 模式 + 合理的同步级别
+    this.db.pragma('journal_mode = WAL')
+    this.db.pragma('synchronous = NORMAL')
+    this.db.pragma('foreign_keys = ON')
+    
+    // 创建 Schema（幂等）
+    this.createSchema()
+    
+    // 预编译常用语句（后续任务）
+    // this.prepareStatements()
+  }
+  
+  /**
+   * 创建数据库 Schema（按设计文档）
+   */
+  private createSchema(): void {
+    this.db.exec(`
+      -- ============================================================
+      -- 元数据表
+      -- ============================================================
+      CREATE TABLE IF NOT EXISTS meta (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+      
+      -- ============================================================
+      -- 项目表
+      -- ============================================================
+      CREATE TABLE IF NOT EXISTS projects (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        name        TEXT    NOT NULL UNIQUE CHECK(length(trim(name)) > 0),
+        description TEXT    NOT NULL CHECK(length(trim(description)) > 0),
+        color       TEXT    NOT NULL DEFAULT '#3b82f6',
+        created_at  INTEGER NOT NULL DEFAULT (strftime('%s', 'now') * 1000),
+        updated_at  INTEGER NOT NULL DEFAULT (strftime('%s', 'now') * 1000),
+        deleted     INTEGER NOT NULL DEFAULT 0
+      );
+      
+      CREATE INDEX IF NOT EXISTS idx_projects_deleted ON projects(deleted);
+      
+      -- ============================================================
+      -- 采样表
+      -- ============================================================
+      CREATE TABLE IF NOT EXISTS samples (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        day        TEXT    NOT NULL,
+        t          INTEGER NOT NULL,
+        exe        TEXT    NOT NULL,
+        title      TEXT    NOT NULL,
+        idle_ms    INTEGER NOT NULL CHECK(idle_ms >= 0),
+        project_id INTEGER,
+        confidence REAL,
+        created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now') * 1000),
+        
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL
+      );
+      
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_samples_day_t ON samples(day, t);
+      CREATE INDEX IF NOT EXISTS idx_samples_project ON samples(project_id) WHERE project_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_samples_day ON samples(day);
+      
+      -- ============================================================
+      -- 截图表
+      -- ============================================================
+      CREATE TABLE IF NOT EXISTS screenshots (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        sample_id    INTEGER NOT NULL,
+        path         TEXT    NOT NULL,
+        thumbnail    TEXT,
+        size_bytes   INTEGER NOT NULL,
+        width        INTEGER,
+        height       INTEGER,
+        created_at   INTEGER NOT NULL DEFAULT (strftime('%s', 'now') * 1000),
+        
+        FOREIGN KEY (sample_id) REFERENCES samples(id) ON DELETE CASCADE
+      );
+      
+      CREATE INDEX IF NOT EXISTS idx_screenshots_sample ON screenshots(sample_id);
+      CREATE INDEX IF NOT EXISTS idx_screenshots_created ON screenshots(created_at);
+      
+      -- ============================================================
+      -- 摘要表
+      -- ============================================================
+      CREATE TABLE IF NOT EXISTS summaries (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id  INTEGER NOT NULL,
+        content     TEXT    NOT NULL CHECK(length(trim(content)) > 0),
+        start_t     INTEGER NOT NULL,
+        end_t       INTEGER NOT NULL,
+        confidence  REAL,
+        model       TEXT,
+        latency_ms  INTEGER,
+        created_at  INTEGER NOT NULL DEFAULT (strftime('%s', 'now') * 1000),
+        
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+        CHECK(end_t >= start_t)
+      );
+      
+      CREATE INDEX IF NOT EXISTS idx_summaries_project ON summaries(project_id);
+      CREATE INDEX IF NOT EXISTS idx_summaries_time ON summaries(end_t DESC);
+    `)
+    
+    // 初始化元数据（如果不存在）
+    const version = this.db.prepare('SELECT value FROM meta WHERE key = ?').pluck().get('schema_version') as string | undefined
+    
+    if (!version) {
+      this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('schema_version', '1')
+      this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run('app_version', '5.0.0')
+    }
+  }
+  
+  /**
+   * 追加采样（MVP 核心方法）
+   * @param day - 本地日期 YYYY-MM-DD
+   * @param sample - 采样数据
+   * @param projectId - 所属项目 ID（可选）
+   * @param confidence - 分类置信度（可选）
+   */
+  appendSample(day: string, sample: Sample, projectId: number | null = null, confidence: number | null = null): number {
+    const stmt = this.db.prepare(`
+      INSERT INTO samples (day, t, exe, title, idle_ms, project_id, confidence)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `)
+    
+    const result = stmt.run(
+      day,
+      sample.t,
+      sample.exe,
+      sample.title,
+      sample.idleMs,
+      projectId,
+      confidence
+    )
+    
+    return result.lastInsertRowid as number
+  }
+  
+  /**
+   * 读取某天的采样
+   */
+  readDaySamples(date: string): Array<Sample & { projectId: number | null }> {
+    const stmt = this.db.prepare(`
+      SELECT 
+        day,
+        t,
+        exe,
+        title,
+        idle_ms as idleMs,
+        project_id as projectId
+      FROM samples
+      WHERE day = ?
+      ORDER BY t ASC
+    `)
+    
+    return stmt.all(date) as Array<Sample & { projectId: number | null }>
+  }
+  
+  /**
+   * 列出所有有数据的日期（倒序）
+   */
+  listDays(): string[] {
+    const stmt = this.db.prepare(`
+      SELECT DISTINCT day
+      FROM samples
+      ORDER BY day DESC
+    `)
+    
+    return stmt.pluck().all() as string[]
+  }
+  
+  /**
+   * 创建项目
+   */
+  createProject(name: string, description: string, color: string = '#3b82f6'): number {
+    const stmt = this.db.prepare(`
+      INSERT INTO projects (name, description, color)
+      VALUES (?, ?, ?)
+    `)
+    
+    const result = stmt.run(name.trim(), description.trim(), color)
+    return result.lastInsertRowid as number
+  }
+  
+  /**
+   * 列出所有项目（未删除）
+   */
+  listProjects(): Project[] {
+    const stmt = this.db.prepare(`
+      SELECT 
+        id,
+        name,
+        description,
+        color,
+        created_at as createdAt,
+        updated_at as updatedAt
+      FROM projects
+      WHERE deleted = 0
+      ORDER BY created_at DESC
+    `)
+    
+    return stmt.all() as Project[]
+  }
+  
+  /**
+   * 关联截图到采样
+   */
+  attachScreenshot(sampleId: number, path: string, sizeBytes: number): void {
+    const stmt = this.db.prepare(`
+      INSERT INTO screenshots (sample_id, path, size_bytes)
+      VALUES (?, ?, ?)
+    `)
+    
+    stmt.run(sampleId, path, sizeBytes)
+  }
+  
+  /**
+   * 关闭数据库连接
+   */
+  close(): void {
+    this.db.close()
+  }
+}
