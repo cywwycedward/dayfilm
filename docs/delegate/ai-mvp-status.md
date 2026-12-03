@@ -233,7 +233,52 @@ npm run build                 # 成功
 - API key 设置为占位符（Ollama 不验证）
 - 未来如需切换到其他本地模型，可能需要适配
 
-**下一步：** Phase 4 - 采集协调层（整合截图+分类+存储）
+### 2026-12-04 01:40 - 阻塞修复：窗口截图 + 多模态 AI
+
+**提交：** `fa792e8` fix: MVP blocker fixes - window screenshots + multimodal AI  
+**状态：** ✅ 完成  
+**测试：** 801 个测试通过 (+5 新增多模态测试)
+
+**修复内容：**
+
+**阻塞 1：截图必须捕获活跃窗口** ✅
+- 使用 `active-win` 获取窗口边界
+- 使用 `screenshot-desktop` + `sharp` 裁剪到窗口区域
+- 只有在 `allowFullScreen=true` 时才降级为全屏（默认 `false`）
+- 添加 `isFullScreen` 标志
+- 更新测试使用 1920x1080 模拟图像
+- 添加窗口捕获和降级场景测试
+- **证据：** 测试验证 `active-win` 被调用且返回窗口边界
+
+**阻塞 2：AI 服务必须发送图像到模型** ✅
+- 添加 `screenshotBaseDir` 到 `AiServiceConfig`
+- 读取截图为 base64 并发送到 Ollama
+- 分类：如果有截图则发送（`usedImage` 标志）
+- 摘要：发送最多 5 张截图（`usedImages` 标志）
+- 使用 `OpenAI.ChatCompletionContentPart[]` 正确类型化
+- 添加测试验证图像被发送到 API 调用
+- 添加图像拒绝降级测试
+- **证据：** 测试断言 `content` 数组包含 `type: 'image_url'` 元素
+
+**阻塞 3：清理意外提交** ✅
+- 删除 `.git-commit-msg.txt`
+- 添加到 `.gitignore`
+
+**依赖变更：**
+- 新增：`active-win` 用于窗口检测
+
+**测试证据：**
+```typescript
+// 分类时包含截图图像 (tests/main/ai-service.test.ts:187)
+const content = call.messages[0].content
+expect(Array.isArray(content)).toBe(true)
+expect(content.some((part: any) => part.type === 'image_url')).toBe(true)
+
+// 摘要时包含截图图像 (tests/main/ai-service.test.ts:289)
+expect(content.filter((part: any) => part.type === 'image_url').length).toBe(2)
+```
+
+**下一步：** 继续 Phase 4 - 采集协调层
 
 ---
 
