@@ -246,6 +246,19 @@ export class SqliteStore {
   }
   
   /**
+   * 更新采样的项目分类
+   */
+  updateSampleProject(day: string, t: number, projectId: number, confidence: number): void {
+    const stmt = this.db.prepare(`
+      UPDATE samples
+      SET project_id = ?, confidence = ?
+      WHERE day = ? AND t = ?
+    `)
+    
+    stmt.run(projectId, confidence, day, t)
+  }
+  
+  /**
    * 创建项目
    */
   createProject(name: string, description: string, color: string = '#3b82f6'): number {
