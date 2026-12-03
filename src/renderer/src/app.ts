@@ -8,12 +8,12 @@ import type {
   SearchOutcome,
   SearchReason
 } from '../../shared/types'
+import type { Project } from '../../shared/ipc'
 import {
   AUTO_EXTRA_OPTIONS,
   BUILTIN_REDACT_TERMS,
   DEFAULT_SETTINGS,
   RETENTION_OPTIONS,
-  type ProjectRule,
   type Settings
 } from '../../shared/settings'
 import { createSource, type DayfilmSource } from './data'
@@ -134,6 +134,8 @@ interface State {
   settings: Settings
   /** 设置是否已从主进程读回；未读回时面板显示加载*/
   settingsReady: boolean
+  /** 项目列表（从 SqliteStore 加载） */
+  projects: Project[]
   panelOpen: boolean
   /** 用户主动选了历史日期；true 时跨零点不把视图拉回今天 */
   browsingHistory: boolean
@@ -281,10 +283,8 @@ interface Ui {
   calendarGrid: HTMLElement
   calendarProgress: HTMLElement
   calendarLegend: HTMLElement
-  projectCards: HTMLElement
-  projectForm: HTMLFormElement
-  projectName: HTMLInputElement
-  projectTerms: HTMLInputElement
+  projectList: HTMLElement
+  addProject: HTMLButtonElement
   projection: HTMLElement
   projectionStage: HTMLElement
   projectionFrame: HTMLCanvasElement
@@ -532,10 +532,8 @@ function collect(root: HTMLElement): Ui {
     calendarGrid: pick<HTMLElement>('calendarGrid'),
     calendarProgress: pick<HTMLElement>('calendarProgress'),
     calendarLegend: pick<HTMLElement>('calendarLegend'),
-    projectCards: pick<HTMLElement>('projectCards'),
-    projectForm: pick<HTMLFormElement>('projectForm'),
-    projectName: pick<HTMLInputElement>('projectName'),
-    projectTerms: pick<HTMLInputElement>('projectTerms'),
+    projectList: pick<HTMLElement>('projectList'),
+    addProject: pick<HTMLButtonElement>('addProject'),
     projection: pick<HTMLElement>('projection'),
     projectionStage: pick<HTMLElement>('projectionStage'),
     projectionFrame: pick<HTMLCanvasElement>('projectionFrame'),
@@ -1790,11 +1788,11 @@ function renderSettings(): void {
   })
   if (chips.length === 0) chips.push(node('span', 'term term--empty', '还没有自定义关键词'))
   ui.termChips.replaceChildren(...chips)
-  renderProjectCards()
+  void loadProjects()
   renderAiSettings()
   renderSettingsSection()
   // 导航上只写数量：有几条项目，扫一眼就知道状态
-  ui.navCountProjects.textContent = settings.projects.length > 0 ? String(settings.projects.length) : ''
+  ui.navCountProjects.textContent = state.projects.length > 0 ? String(state.projects.length) : ''
 }
 
 /** 分区导航：抽屉只展示一个分区，结构本身说明有哪些设置。 */
@@ -2612,132 +2610,111 @@ async function applyHudVisible(visible: boolean): Promise<void> {
   }
 }
 
-/* 项目规则（设置面板） ----------------------------------------------- */
+/* 项目管理（SqliteStore） ----------------------------------------------- */
 
-function renderProjectCards(): void {
-  const rules = state.settings.projects
-  if (rules.length === 0) {
-    ui.projectCards.replaceChildren(node('p', 'note-line', '还没有项目'))
-    return
-  }
-  ui.projectCards.replaceChildren(
-    projectHeadRow(),
-    ...rules.map((rule) => {
-      if (state.editingProject === rule.name) return projectEditRow(rule)
-      const row = node('div', 'project')
-      row.append(node('strong', 'project__name', rule.name), node('span', 'project__terms', rule.terms.join('、')))
-      const actions = node('div', 'project__actions')
-      const edit = node('button', 'project__edit', '编辑')
-      edit.type = 'button'
-      edit.dataset.projectEdit = rule.name
-      const remove = node('button', 'project__remove', '删除')
-      remove.type = 'button'
-      remove.dataset.project = rule.name
-      remove.setAttribute('aria-label', `删除项目 ${rule.name}`)
-      actions.append(edit, remove)
-      row.append(actions)
-      return row
-    })
-  )
-}
-
-/** 表头：三列只写列名，不写解释 */
-function projectHeadRow(): HTMLElement {
-  const head = node('div', 'ptable__head')
-  head.append(node('span', '', '项目名'), node('span', '', '关键词'), node('span', 'ptable__act', '操作'))
-  return head
-}
-
-/** 行内编辑：同一个位置展开成两个输入，不弹窗、不换页面。 */
-function projectEditRow(rule: ProjectRule): HTMLElement {
-  const row = node('div', 'project project--editing')
-  const fields = node('div', 'project__edit-row')
-  const name = node('input')
-  name.type = 'text'
-  name.value = rule.name
-  name.maxLength = 32
-  name.autocomplete = 'off'
-  name.setAttribute('aria-label', '项目名')
-  const terms = node('input')
-  terms.type = 'text'
-  terms.value = rule.terms.join('、')
-  terms.maxLength = 200
-  terms.autocomplete = 'off'
-  terms.setAttribute('aria-label', '关键词，逗号分隔')
-  fields.append(name, terms)
-  const actions = node('div', 'project__edit-actions')
-  const save = node('button', 'btn btn--primary', '保存')
-  save.type = 'button'
-  save.dataset.projectSave = rule.name
-  const cancel = node('button', 'btn btn--quiet', '取消')
-  cancel.type = 'button'
-  cancel.dataset.projectCancel = rule.name
-  actions.append(save, cancel)
-  row.append(fields, actions)
-  return row
-}
-
-function splitTerms(input: string): string[] {
-  return input
-    .split(/[,，、]/)
-    .map((term) => term.trim())
-    .filter(Boolean)
-}
-
-async function addProject(): Promise<void> {
-  const name = ui.projectName.value.trim()
-  const terms = splitTerms(ui.projectTerms.value)
-  if (name.length === 0) {
-    setInputError(ui.projectName, '项目名不能为空')
-    setPanelStatus('项目名不能为空', 'error')
-    return
-  }
-  if (terms.length === 0) {
-    setInputError(ui.projectTerms, '至少填一个关键词')
-    setPanelStatus('至少填一个关键词', 'error')
-    return
-  }
-  if (state.settings.projects.some((rule) => rule.name === name)) {
-    setInputError(ui.projectName, '同名项目已存在')
-    setPanelStatus('已经有同名项目', 'error')
-    return
-  }
-  setInputError(ui.projectName, null)
-  setInputError(ui.projectTerms, null)
-  const saved = await applySettings({ projects: [...state.settings.projects, { name, terms }] })
-  if (saved) {
-    ui.projectName.value = ''
-    ui.projectTerms.value = ''
+async function loadProjects(): Promise<void> {
+  try {
+    state.projects = await state.source.listProjects()
+    renderProjectList()
+  } catch (err) {
+    setPanelStatus(`加载项目失败: ${err}`, 'error')
   }
 }
 
-function removeProject(name: string): void {
-  void applySettings({ projects: state.settings.projects.filter((rule) => rule.name !== name) })
+function renderProjectList(): void {
+  const container = ui.projectList
+  container.innerHTML = ''
+  
+  if (state.projects.length === 0) {
+    container.appendChild(node('p', 'note-line', '还没有项目'))
+    return
+  }
+  
+  for (const project of state.projects) {
+    const item = node('div', 'project-item')
+    
+    const info = node('div', 'project-info')
+    info.appendChild(node('strong', 'project-name', project.name))
+    if (project.description) {
+      info.appendChild(node('p', 'project-desc', project.description))
+    }
+    
+    const actions = node('div', 'project-actions')
+    const editBtn = node('button', 'btn btn--quiet', '编辑')
+    editBtn.type = 'button'
+    editBtn.onclick = () => void editProjectDialog(project)
+    
+    const deleteBtn = node('button', 'btn btn--danger', '删除')
+    deleteBtn.type = 'button'
+    deleteBtn.onclick = () => void confirmDeleteProject(project.id, project.name)
+    
+    actions.appendChild(editBtn)
+    actions.appendChild(deleteBtn)
+    
+    item.appendChild(info)
+    item.appendChild(actions)
+    container.appendChild(item)
+  }
 }
 
-/** 保存行内编辑：名字与关键词都非空，同名不同条视为冲突。 */
-async function saveProjectEdit(original: string): Promise<void> {
-  const row = ui.projectCards.querySelector<HTMLElement>('.project--editing')
-  const inputs = row === null ? [] : [...row.querySelectorAll<HTMLInputElement>('input')]
-  const name = (inputs[0]?.value ?? '').trim().slice(0, 32)
-  const terms = splitTerms(inputs[1]?.value ?? '')
-  if (name.length === 0 || terms.length === 0) {
-    setPanelStatus('项目名与关键词都不能为空', 'error')
+async function addProjectDialog(): Promise<void> {
+  const name = prompt('项目名称（最多 32 字）')
+  if (!name || name.trim().length === 0) return
+  
+  if (name.length > 32) {
+    setPanelStatus('项目名最多 32 字', 'error')
     return
   }
-  const clash = state.settings.projects.some(
-    (rule) => rule.name !== original && rule.name.toLowerCase() === name.toLowerCase()
-  )
-  if (clash) {
-    setPanelStatus('已经有同名项目', 'error')
+  
+  const description = prompt('项目描述（最多 200 字）') || ''
+  if (description.length > 200) {
+    setPanelStatus('描述最多 200 字', 'error')
     return
   }
-  const projects = state.settings.projects.map((rule) => (rule.name === original ? { name, terms } : rule))
-  const saved = await applySettings({ projects })
-  if (!saved) return
-  state.editingProject = null
-  renderProjectCards()
-  setPanelStatus('', 'idle')
+  
+  try {
+    await state.source.createProject(name.trim(), description.trim())
+    await loadProjects()
+    setPanelStatus('项目已添加', 'ok')
+  } catch (err) {
+    setPanelStatus(`添加失败: ${err}`, 'error')
+  }
+}
+
+async function editProjectDialog(project: Project): Promise<void> {
+  const name = prompt('项目名称（最多 32 字）', project.name)
+  if (!name || name.trim().length === 0) return
+  
+  if (name.length > 32) {
+    setPanelStatus('项目名最多 32 字', 'error')
+    return
+  }
+  
+  const description = prompt('项目描述（最多 200 字）', project.description) || ''
+  if (description.length > 200) {
+    setPanelStatus('描述最多 200 字', 'error')
+    return
+  }
+  
+  try {
+    await state.source.updateProject(project.id, name.trim(), description.trim())
+    await loadProjects()
+    setPanelStatus('项目已更新', 'ok')
+  } catch (err) {
+    setPanelStatus(`更新失败: ${err}`, 'error')
+  }
+}
+
+async function confirmDeleteProject(id: number, name: string): Promise<void> {
+  if (!confirm(`确定删除项目「${name}」？`)) return
+  
+  try {
+    await state.source.deleteProject(id)
+    await loadProjects()
+    setPanelStatus('项目已删除', 'ok')
+  } catch (err) {
+    setPanelStatus(`删除失败: ${err}`, 'error')
+  }
 }
 
 /* 故事线候选（v3） ---------------------------------------------------- */
@@ -3297,7 +3274,7 @@ function bindEvents(): void {
     event.preventDefault()
     void addTerm()
   })
-  for (const input of [ui.termInput, ui.projectName, ui.projectTerms]) {
+  for (const input of [ui.termInput]) {
     input.addEventListener('input', () => setInputError(input, null))
   }
   ui.termChips.addEventListener('click', (event) => {
@@ -3428,33 +3405,8 @@ function bindEvents(): void {
     void selectDay(date)
   })
   ui.note.addEventListener('input', onNoteInput)
-  ui.projectForm.addEventListener('submit', (event) => {
-    event.preventDefault()
-    void addProject()
-  })
-  ui.projectCards.addEventListener('click', (event) => {
-    const target = event.target
-    if (!(target instanceof HTMLElement)) return
-    const edit = target.closest<HTMLElement>('[data-project-edit]')
-    if (edit?.dataset.projectEdit !== undefined) {
-      state.editingProject = edit.dataset.projectEdit
-      renderProjectCards()
-      return
-    }
-    const cancel = target.closest<HTMLElement>('[data-project-cancel]')
-    if (cancel !== null) {
-      state.editingProject = null
-      renderProjectCards()
-      return
-    }
-    const save = target.closest<HTMLElement>('[data-project-save]')
-    if (save?.dataset.projectSave !== undefined) {
-      void saveProjectEdit(save.dataset.projectSave)
-      return
-    }
-    const remove = target.closest<HTMLElement>('[data-project]')
-    const name = remove?.dataset.project
-    if (name) removeProject(name)
+  ui.addProject.addEventListener('click', () => {
+    void addProjectDialog()
   })
   ui.findCandidates.addEventListener('click', () => {
     void loadCandidates(false)
@@ -3572,6 +3524,7 @@ export async function boot(): Promise<void> {
     playhead: 0,
     settings: { ...DEFAULT_SETTINGS, redactTerms: [], projects: [] },
     settingsReady: false,
+    projects: [],
     panelOpen: false,
     browsingHistory: false,
     datesRefreshedFor: null,

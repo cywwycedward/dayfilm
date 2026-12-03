@@ -336,8 +336,7 @@
           <div class="panel__body">
             <nav class="panel__nav" id="settingsNav" aria-label="设置分区">
               <button class="nav-item" type="button" data-section="collect">采集</button>
-              <button class="nav-item" type="button" data-section="projects" aria-label="项目">项目<span class="nav-item__count" id="navCountProjects" aria-hidden="true"></span></button>
-              <button class="nav-item" type="button" data-section="model">模型</button>
+              <button class="nav-item" type="button" data-section="projects" aria-label="项目">AI 与项目<span class="nav-item__count" id="navCountProjects" aria-hidden="true"></span></button>
               <button class="nav-item" type="button" data-section="resident">常驻</button>
               <button class="nav-item" type="button" data-section="system">系统</button>
             </nav>
@@ -362,30 +361,25 @@
               </section>
 
               <section class="pane" data-pane="projects" hidden>
+                <h3>项目管理</h3>
                 <div class="project-list" id="projectList"></div>
                 <button class="btn btn--primary" id="addProject" type="button">添加项目</button>
-              </section>
-
-              <section class="pane" data-pane="model" hidden>
-                <label class="switch"><input type="checkbox" id="aiEnabled" /><span>启用</span></label>
+                
+                <h3 style="margin-top: 24px">AI 分类与摘要</h3>
+                <label class="switch"><input type="checkbox" id="aiEnabled" /><span>启用 AI 分类</span></label>
                 <div class="kv">
-                  <label class="kv__label" for="aiBaseUrl">接口</label>
-                  <input class="kv__input" id="aiBaseUrl" type="text" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false" />
+                  <label class="kv__label" for="aiBaseUrl">Ollama 地址</label>
+                  <input class="kv__input" id="aiBaseUrl" type="text" placeholder="http://127.0.0.1:11434/v1" autocomplete="off" spellcheck="false" />
                   <label class="kv__label" for="aiModel">模型</label>
-                  <input class="kv__input" id="aiModel" type="text" placeholder="gpt-4o-mini" autocomplete="off" spellcheck="false" />
-                  <label class="kv__label" for="aiKey">key</label>
-                  <input class="kv__input" id="aiKey" type="password" placeholder="本地服务可留空" autocomplete="off" />
+                  <input class="kv__input" id="aiModel" type="text" placeholder="qwen2.5:3b" autocomplete="off" spellcheck="false" />
+                  <label class="kv__label" for="aiKey">API Key（可选）</label>
+                  <input class="kv__input" id="aiKey" type="password" placeholder="本地 Ollama 可留空" autocomplete="off" />
                 </div>
                 <div class="row-actions">
                   <button class="btn btn--primary" id="aiSave" type="button">保存</button>
                   <button class="btn btn--outline" id="aiProbe" type="button">测试连接</button>
-                  <button class="btn btn--danger" id="aiKeyClear" type="button">清除 key</button>
                 </div>
-                <div class="pane__block">
-                  <button class="btn btn--outline" id="aiCandidates" type="button">用模型补充候选</button>
-                  <p class="note-line" id="aiStatus" role="status"></p>
-                  <p class="note-line note-line--warn">标题摘要会发往该接口</p>
-                </div>
+                <p class="note-line" id="aiStatus" role="status"></p>
               </section>
 
               <section class="pane" data-pane="resident" hidden>
