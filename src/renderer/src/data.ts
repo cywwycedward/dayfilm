@@ -2,7 +2,7 @@
  * 数据入口。唯一一条规则：window.dayfilm 不存在时用本地 mock，
  * 这样界面可以脱离主进程独立开发和演示。
  */
-import type { DayfilmApi } from '../../shared/ipc'
+import type { DayfilmApi, Project } from '../../shared/ipc'
 import { matchProject } from '../../shared/projects'
 import { DEFAULT_SETTINGS, type Settings } from '../../shared/settings'
 import { storyCandidates, type StorySuggestions } from '../../shared/stories'
@@ -47,6 +47,14 @@ export interface DayfilmSource {
   /** 真正退出应用。 */
   quit(): Promise<void>
   onTick(cb: (state: LiveState) => void): () => void
+  /** 列出所有项目。 */
+  listProjects(): Promise<Project[]>
+  /** 创建项目。 */
+  createProject(name: string, description: string): Promise<number>
+  /** 更新项目。 */
+  updateProject(id: number, name: string, description: string): Promise<void>
+  /** 删除项目。 */
+  deleteProject(id: number): Promise<void>
 }
 
 /**
@@ -82,7 +90,11 @@ function liveSource(api: DayfilmApi): DayfilmSource {
     aiStories: () => exposed.aiStories?.() ?? missing('aiStories'),
     aiProbe: () => exposed.aiProbe?.() ?? missing('aiProbe'),
     quit: () => exposed.quit?.() ?? missing('quit'),
-    onTick: (cb) => api.onTick(cb)
+    onTick: (cb) => api.onTick(cb),
+    listProjects: () => exposed.listProjects?.() ?? missing('listProjects'),
+    createProject: (name, description) => exposed.createProject?.(name, description) ?? missing('createProject'),
+    updateProject: (id, name, description) => exposed.updateProject?.(id, name, description) ?? missing('updateProject'),
+    deleteProject: (id) => exposed.deleteProject?.(id) ?? missing('deleteProject')
   }
 }
 
@@ -332,6 +344,16 @@ function mockSource(): DayfilmSource {
     onTick: (cb) => {
       const timer = window.setInterval(() => cb(liveNow()), 2000)
       return () => window.clearInterval(timer)
+    },
+    listProjects: async () => [],
+    createProject: async () => {
+      throw new Error('演示环境：不支持项目管理')
+    },
+    updateProject: async () => {
+      throw new Error('演示环境：不支持项目管理')
+    },
+    deleteProject: async () => {
+      throw new Error('演示环境：不支持项目管理')
     }
   }
 }

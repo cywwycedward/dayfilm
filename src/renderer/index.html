@@ -362,17 +362,8 @@
               </section>
 
               <section class="pane" data-pane="projects" hidden>
-                <div class="ptable" id="projectCards"></div>
-                <form class="inline-form" id="projectForm">
-                  <label>项目名<input id="projectName" type="text" autocomplete="off" /></label>
-                  <label>关键词（逗号分隔）<input id="projectTerms" type="text" autocomplete="off" /></label>
-                  <button class="btn btn--primary" type="submit">添加</button>
-                </form>
-                <div class="row-actions">
-                  <button class="btn btn--outline" id="findCandidates" type="button">找候选</button>
-                </div>
-                <div class="candidates" id="candidateList"></div>
-                <p class="note-line" id="candidateHint" role="status" hidden></p>
+                <div class="project-list" id="projectList"></div>
+                <button class="btn btn--primary" id="addProject" type="button">添加项目</button>
               </section>
 
               <section class="pane" data-pane="model" hidden>
