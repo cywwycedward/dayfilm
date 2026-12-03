@@ -29,6 +29,7 @@ import {
   type SendChannel,
   type WindowChannel
 } from './ipc'
+import { SqliteStore } from './store/sqlite'
 import { MarksStore } from './marks'
 import { NotesStore } from './notes'
 import { buildScriptHtml } from './pdf'
@@ -68,6 +69,7 @@ let settings: SettingsStore
 let notes: NotesStore
 let marks: MarksStore
 let store: DayStore
+let sqliteStore: SqliteStore
 let cache: DayCache
 let writeBuffer: WriteBuffer | null = null
 let capture: Capture | null = null
@@ -367,6 +369,25 @@ function registerIpc(): void {
     setHud: (visible) => setHudVisible(visible),
     quit: () => {
       quitApp()
+    },
+    listProjects: () => sqliteStore.listProjects(),
+    createProject: (name, description) => {
+      if (typeof name !== 'string' || typeof description !== 'string') {
+        throw new Error('Invalid project data')
+      }
+      return sqliteStore.createProject(name, description)
+    },
+    updateProject: (id, name, description) => {
+      if (typeof id !== 'number' || typeof name !== 'string' || typeof description !== 'string') {
+        throw new Error('Invalid project data')
+      }
+      sqliteStore.updateProject(id, name, description)
+    },
+    deleteProject: (id) => {
+      if (typeof id !== 'number') {
+        throw new Error('Invalid project ID')
+      }
+      sqliteStore.deleteProject(id)
     }
   })
   // 通道清单是单一来源：新增通道却漏给守卫，tests/main/ipc.test.ts 会失败。
@@ -654,6 +675,7 @@ if (app.requestSingleInstanceLock()) {
     notes = new NotesStore(root)
     marks = new MarksStore(root)
     store = new DayStore(root)
+    sqliteStore = new SqliteStore(join(root, 'dayfilm.db'))
     cache = new DayCache({
       load: (date) => store.readDay(date),
       keep: SELF_EXE.length > 0 ? (sample) => sample.exe !== SELF_EXE : undefined,

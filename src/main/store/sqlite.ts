@@ -292,6 +292,32 @@ export class SqliteStore {
   }
   
   /**
+   * 更新项目
+   */
+  updateProject(id: number, name: string, description: string): void {
+    const stmt = this.db.prepare(`
+      UPDATE projects
+      SET name = ?, description = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND deleted = 0
+    `)
+    
+    stmt.run(name.trim(), description.trim(), id)
+  }
+  
+  /**
+   * 删除项目（软删除）
+   */
+  deleteProject(id: number): void {
+    const stmt = this.db.prepare(`
+      UPDATE projects
+      SET deleted = 1, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `)
+    
+    stmt.run(id)
+  }
+  
+  /**
    * 关联截图到采样
    */
   attachScreenshot(sampleId: number, path: string, sizeBytes: number, width?: number, height?: number): void {

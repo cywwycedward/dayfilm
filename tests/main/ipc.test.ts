@@ -73,7 +73,11 @@ function fakeDeps(): IpcDeps & { calls: Array<[string, unknown[]]> } {
     aiStories: track('aiStories', Promise.resolve({ candidates: [], failure: null })),
     aiProbe: track('aiProbe', Promise.resolve({ ok: false, detail: '未配置' })),
     setHud: track('setHud', { visible: true }),
-    quit: track('quit', undefined)
+    quit: track('quit', undefined),
+    listProjects: track('listProjects', []),
+    createProject: track('createProject', 1),
+    updateProject: track('updateProject', undefined),
+    deleteProject: track('deleteProject', undefined)
   }
 }
 

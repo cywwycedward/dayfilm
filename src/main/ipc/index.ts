@@ -26,7 +26,11 @@ export const GUARDED_CHANNELS = {
   aiStories: IPC.aiStories,
   aiProbe: IPC.aiProbe,
   setHud: IPC.setHud,
-  quit: IPC.quit
+  quit: IPC.quit,
+  listProjects: IPC.listProjects,
+  createProject: IPC.createProject,
+  updateProject: IPC.updateProject,
+  deleteProject: IPC.deleteProject
 } as const
 
 export type GuardedChannel = (typeof GUARDED_CHANNELS)[keyof typeof GUARDED_CHANNELS]
@@ -102,6 +106,10 @@ export interface IpcDeps {
   aiProbe(): Promise<{ ok: boolean; detail: string }>
   setHud(visible: unknown): { visible: boolean }
   quit(): void
+  listProjects(): Array<{ id: number; name: string; description: string }>
+  createProject(name: unknown, description: unknown): number
+  updateProject(id: unknown, name: unknown, description: unknown): void
+  deleteProject(id: unknown): void
 }
 
 /** 通道 → 实现。`Record<GuardedChannel, …>` 保证漏一个通道就编译不过。 */
@@ -125,7 +133,11 @@ export function createHandlers(deps: IpcDeps): Record<GuardedChannel, GuardedHan
     [IPC.aiStories]: () => deps.aiStories(),
     [IPC.aiProbe]: () => deps.aiProbe(),
     [IPC.setHud]: (visible) => deps.setHud(visible),
-    [IPC.quit]: () => deps.quit()
+    [IPC.quit]: () => deps.quit(),
+    [IPC.listProjects]: () => deps.listProjects(),
+    [IPC.createProject]: (name, description) => deps.createProject(name, description),
+    [IPC.updateProject]: (id, name, description) => deps.updateProject(id, name, description),
+    [IPC.deleteProject]: (id) => deps.deleteProject(id)
   }
 }
 
