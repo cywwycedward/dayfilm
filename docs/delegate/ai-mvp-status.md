@@ -69,10 +69,13 @@ npm run build                 # 成功
 - [x] 超时处理
 
 ### Phase 5: UI 设置与项目管理（Day 15-17）
-- [ ] 设置页 AI 分区
+- [x] IPC 通道（listProjects, createProject, updateProject, deleteProject）
+- [x] SqliteStore 项目 CRUD 方法
+- [x] 主进程 IPC 处理器
+- [x] Preload 暴露
+- [x] 配置持久化（已有 SettingsStore）
+- [ ] 设置页 AI 分区 UI
 - [ ] 项目 CRUD UI
-- [ ] IPC 通道
-- [ ] 配置持久化
 
 ### Phase 6: HUD 更新（Day 18-19）
 - [ ] HUD 显示项目与摘要
@@ -336,7 +339,53 @@ classificationQueue.push({ day, sample, screenshotPath: null })
 - **去重**：相同窗口不重复分类
 - **可监控**：提供队列状态查询接口
 
-**下一步：** Phase 5 - 设置与项目管理 UI
+**下一步：** Phase 5 Part 2 - 设置页 AI 分区 UI + 项目管理 UI
+
+### 2026-12-04 02:02 - Phase 5 Part 1 完成：项目管理 IPC 和后端
+
+**提交：** `c8f284f` feat(phase5): add project management IPC and backend  
+**状态：** ✅ 后端完成，UI 待实现  
+**测试：** 809 个测试通过  
+
+**实现内容：**
+1. ✅ IPC 契约定义
+   - 添加 `Project` 接口到 `shared/ipc.ts`
+   - 添加 4 个 IPC 通道：listProjects, createProject, updateProject, deleteProject
+   - 添加到 `GUARDED_CHANNELS`
+2. ✅ SqliteStore 方法
+   - `updateProject(id, name, description)` - 更新项目
+   - `deleteProject(id)` - 软删除项目
+   - `getProject(id)` - 获取单个项目（用于 HUD）
+3. ✅ 主进程集成
+   - 初始化 `sqliteStore` 在 `main/index.ts`
+   - 实现 IPC 处理器，包含输入验证
+   - 类型安全的错误处理
+4. ✅ Preload 暴露
+   - 添加项目管理方法到 `DayfilmApi`
+   - 通过 contextBridge 暴露给渲染进程
+5. ✅ 测试更新
+   - 更新 `ipc.test.ts` 包含项目管理假方法
+   - 所有测试通过
+
+**技术说明：**
+- 软删除：`deleted = 1`，不物理删除数据
+- 输入验证：检查 string/number 类型，抛出错误
+- SqliteStore 与 DayStore 并存：DayStore 处理 JSONL（向后兼容），SqliteStore 处理 AI 功能
+
+**下一步：**
+Phase 5 Part 2 需要实现：
+1. 设置页 AI 配置区（enabled, baseUrl, model, apiKey, 测试按钮）
+2. 项目管理 UI（列表、添加、编辑、删除）
+3. 详见 `docs/delegate/PHASE-5-8-GUIDE.md`
+
+**时间估算：**
+- Phase 5 UI: 2-3 小时
+- Phase 6 HUD: 1-2 小时  
+- Phase 7 Main Window: 2-3 小时
+- Phase 8 Tests + Docs: 2-3 小时
+- **总剩余：** 7-11 小时
+
+---
 
 ---
 
