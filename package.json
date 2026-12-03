@@ -16,14 +16,17 @@
   },
   "devDependencies": {
     "@electron/asar": "^4.3.2",
-    "@types/node": "^22.10.2",
-    "electron": "^33.3.1",
+    "@types/node": "^24.19.4",
+    "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
-    "electron-vite": "^2.3.0",
+    "electron-vite": "^6.0.0",
     "jsdom": "^29.1.1",
     "openai": "^7.62.0",
     "typescript": "^5.7.2",
-    "vite": "^5.4.11",
-    "vitest": "^2.1.8"
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.7.0"
   }
 }

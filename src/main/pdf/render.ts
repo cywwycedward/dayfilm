@@ -74,8 +74,7 @@ export async function writePdf(html: string, target: string): Promise<void> {
       pageSize: 'A4',
       printBackground: true,
       preferCSSPageSize: false,
-      landscape: false,
-      margins: { marginType: 'default' }
+      landscape: false
     })
     if (isEmptyPdf(pdf)) throw new EmptyPdfError()
 
