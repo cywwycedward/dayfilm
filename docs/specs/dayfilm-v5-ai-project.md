@@ -10,13 +10,14 @@ v5 引入 AI 驱动的项目自动分类和场景摘要生成，让导演 HUD �
 
 ## 实现状态（真实、可核验）
 
-- ✅ SqliteStore、JSONL→SQLite 迁移、项目 CRUD（IPC + 设置面板）、镜头列表项目列与筛选、HUD 项目名与摘要、打包配置、采样周期端到端、本地 AI 测试连接、截图占用与手动清理——已实现并有测试。
-- ✅ 采集协调器已接线：`localAi.enabled` 且配置齐全时，`src/main/coordinator/factory.ts`（main 与测试共用）构造协调器，采样→截图→分类→SQLite 回写→A→B 切换摘要全链路生效；设置变更即时重建。
-- ✅ 摘要已接线：项目切换时（含切到“无项目”）为旧项目生成摘要（回看窗口来自设置 `localAi.summaryWindowMin`，10/15/20 分钟，默认 15；最多 20 张截图；段短于 1 分钟跳过），写入 `summaries`，HUD 显示当前项目最近一条。
-- ✅ AI 统计已接线：`ai_stats` 表记录分类/摘要的成功失败与耗时（设计文档 5.1 schema），设置面板显示「今日 AI 统计」。
-- ✅ 项目展示单一口径：镜头行与放映指标的规则 chip 只在不带 `projectId` 时显示；规则迁移 + `projectsToRules` 桥让周视图/发现/导出读同一数据源。
-- ⚠️ 视觉分类未验证：本机 Ollama 只有 `d1-omni:600m` 报告 vision 能力，但它不支持 OpenAI 兼容 `/v1` chat；其余模型均为纯文本。需用户 `ollama pull` 一个支持 `/v1` 的视觉模型（如 `qwen2.5vl`）并跑 `scripts/probe-ollama-vision.mjs` 验证。
-- ⚠️ `localAi.baseUrl` 的 loopback 限制在设置白名单与 `AiService` 两层强制。
+- ✅ 双模型拆分（v5.1）：分类=Decision（`d1-omni:600m`，`POST /v1/systemone`，questions/criteria → `answers.project.choice/confidence`，带截图 raw base64）；摘要=Vision Chat（`qwen3-vl:2b`，优先 `/v1/chat/completions`，thinking 模型空 content 回退原生 `/api/chat` + think:false）。两个模型各自 baseUrl/model/timeoutMs，loopback 双层强制。
+- ✅ 设置：`localAi.classify.{baseUrl,model,timeoutMs,minConfidence}` + `localAi.summarize.{baseUrl,model,timeoutMs,summaryWindowMin}`；旧扁平字段迁移到 summarize（不丢失）；`enabled` 默认 true。
+- ✅ 采集协调器已接线：启用且两模型齐全时工厂构造（main 与测试共用），采样→截图→分类→SQLite 回写→A→B 切换摘要全链路生效；minConfidence 阈值；设置变更即时重建并**预热两个模型**（keep_alive -1 常驻）。
+- ✅ 摘要：切换时为旧项目生成（回看窗口 `summaryWindowMin` 10/15/20 分钟、均匀取最多 **8** 张截图、段短于 1 分钟跳过），写入 `summaries`，HUD 显示最近一条。
+- ✅ AI 统计：`ai_stats` 表（设计文档 5.1 schema），设置面板显示「今日 AI 统计」。
+- ✅ 项目展示单一口径：规则 chip 只在不带 `projectId` 时显示；规则迁移 + `projectsToRules` 桥让周视图/发现/导出读同一数据源。
+- ✅ 真实验证：`scripts/probe-ollama-vision.mjs` 双接口实测全部跑通（含带图）；双模型同时常驻需服务端 `OLLAMA_MAX_LOADED_MODELS=2`（默认 1 互相驱逐）。
+- ✅ 双测试连接：分类按钮发最小 systemone 并检查 answers；摘要按钮发最小 chat 并检查返回文本（不查 /v1/models）。
 
 ## 核心功能
 

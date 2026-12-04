@@ -74,26 +74,27 @@ npm run pack   # ✅ 成功生成 dist/win-unpacked
 NATIVE OK in Electron 45.6.1   # active-win + better-sqlite3 + sharp 全部可加载
 ```
 
-### 1.4 真实 Ollama 链路探针（本次接管）
+### 1.4 真实 Ollama 双模型探针（本次接管，两个模型都已拉取）
 
-脚本：`scripts/probe-ollama-vision.mjs`。调用形态与 `src/main/ai-service/index.ts` 完全一致（OpenAI SDK + loopback baseURL + `data:image/jpeg` base64），图片由 sharp 合成的 SVG「代码编辑器」截图。
+脚本：`scripts/probe-ollama-vision.mjs`。调用形态与 `src/main/decision-client` / `src/main/summary-client` 完全一致，图片由 sharp 合成的 SVG「代码编辑器」截图。
 
-本机 Ollama 0.40.19，模型：`qwen3:8b`、`qwen3:4b`、`deepseek-r1:1.5b`、`translategemma:4b`、`codetech-translategemma:4b`、`cartollm-attraction-agent`、`d1-omni:600m`（唯一报告 vision 能力）。
+本机 Ollama 0.40.19；`d1-omni:600m`（849 MB 权重）与 `qwen3-vl:2b`（1.9 GB，用户已 `ollama pull`）都在。
 
 实测矩阵：
 
 | 项 | 模型 | 结果 |
 | --- | --- | --- |
-| 文本分类（无图） | `translategemma:4b` | ✅ 返回 `"1"`（正确答案），耗时 84s |
-| 文本分类（无图） | `qwen3:4b` | ⚠️ HTTP 200 但内容为空（thinking 模型），耗时 154s |
-| 视觉分类（带图） | `d1-omni:600m` | ❌ 400：`"d1-omni:600m" does not support chat` |
-| 视觉摘要（带图） | `d1-omni:600m` | ❌ 400：同上 |
+| 分类（systemone，带图，keep_alive -1） | `d1-omni:600m` | ✅ choice=1 / confidence=0.70，11.6s（含冷加载）；冷重载 14.8s |
+| 摘要（/v1 chat，image_url data URL，max_tokens 800） | `qwen3-vl:2b` | ✅ 返回真实中文摘要，12.9s（含冷加载）；thinking 模型在 800 token 预算下 content 直接可读 |
+| keep_alive -1 | 两者 | ✅ `ollama ps` 显示 `Until=Forever`、100% GPU |
+| 双模型同时常驻 | — | ❌ **不能**：`OLLAMA_MAX_LOADED_MODELS` 未设置（默认 1），加载第二个模型驱逐第一个（即使 keep_alive -1）。需服务端 `OLLAMA_MAX_LOADED_MODELS=2` 并重启 Ollama |
+| 显存预算 | — | ✅ d1-omni 2.8GB + qwen3-vl 2.6GB（含上下文）在 6GB 内 |
 
 结论：
 
-1. **AiService 的调用链本身可用**：loopback `/v1` + OpenAI SDK + 提示词解析在真实 Ollama 上跑通，分类解析正确。
-2. **视觉链路在本机不可验证**：本机唯一 vision 模型 `d1-omni:600m` 是 full-duplex 音频模型，不支持 OpenAI 兼容 `/v1` chat 端点；其余模型均为纯文本。需要用户自行 `ollama pull` 一个支持 `/v1` chat 的视觉模型（如 `qwen2.5vl` / `llava`）才能做真实视觉验证。本报告不虚构这一步的结果。
-3. **本机推理速度**：4B 级模型一次分类 84–154s（CPU 推理），远超 AiService 默认超时 30s——即使接线，本机也会超时并走关键词降级。
+1. **分类=Decision（d1-omni），摘要=Vision Chat（qwen3-vl）双链路在本机全部真实跑通**，包括带图请求。
+2. **双模型常驻的唯一障碍是 Ollama 服务端默认只保留一个模型**；应用侧 keep_alive -1 + 预热已做，但改不了服务端环境变量。README 与验证报告已写明设置方法。
+3. 预热使热请求在 0.4s 级（用户实测）；冷加载 11–15s，默认超时（分类 60s / 摘要 120s）覆盖。
 
 ### 1.5 单测范围说明
 
@@ -103,8 +104,9 @@ NATIVE OK in Electron 45.6.1   # active-win + better-sqlite3 + sharp 全部可�
 | --- | --- | --- |
 | `SqliteStore` + 迁移 | `tests/main/store/sqlite.test.ts`、`tests/main/migration.test.ts` | 真实 SQLite（临时目录），含坏行、重复 `t`、回退；新增 `createSummary`/`latestSummary` |
 | `ScreenshotService` | `tests/main/screenshot/index.test.ts` | **mock** `active-win` / `screenshot-desktop` / `sharp`；未在真实 Windows 硬件上截过图 |
-| `AiService` | `tests/main/ai-service/index.test.ts` | **mock** OpenAI 客户端；真实 Ollama 验证见 1.4；新增 `listModels` |
-| `CaptureCoordinator` | `tests/main/coordinator.test.ts` | mock 依赖；新增 A→B 切换生成摘要、短段跳过 |
+| `DecisionClient` | `tests/main/decision-client.test.ts`（新增） | fetch mock 用真实响应形态：criteria 键映射、带图 raw base64、降级、loopback 拒绝、probe |
+| `SummaryClient` | `tests/main/summary-client.test.ts`（新增） | /v1 优先、空 content 回退原生 think:false、最多 8 图、确定性降级、loopback 拒绝、probe |
+| `CaptureCoordinator` | `tests/main/coordinator.test.ts` | mock 依赖；A→B 切换生成摘要、短段跳过、minConfidence 阈值、ai_stats 记录 |
 | 端到端管线 | `tests/main/integration/ai-pipeline.test.ts` | 走真实 `createCoordinator` 工厂（与 main 同代码）：采样→截图→分类→切换→摘要全链路 |
 | 设置归一 | `tests/main/settings.test.ts` | 新增 `localAi` loopback 白名单、`sampleIntervalSec` 白名单、超时夹紧 |
 | 采集参数 | `tests/main/capture.test.ts` | `-IntervalMs` 传入与重启退避 |
@@ -131,6 +133,6 @@ NATIVE OK in Electron 45.6.1   # active-win + better-sqlite3 + sharp 全部可�
 
 ## 4. 结论
 
-- **已完成并测试**：运行时接线（采样→截图→分类→切换摘要→HUD，端到端集成测试走真实工厂）、loopback 白名单、采样周期端到端、本地 AI 测试连接、截图占用与手动清理、HUD 摘要行。
-- **仍需真实环境验证**：视觉模型（本机无可用模型）、真机截图质量、本机推理速度（CPU 下超时必降级）。
-- **明确的 P1**：`ai_stats` 统计表与面板展示、摘要回看窗口设置项（现固定 15 分钟）。
+- **已完成并测试**：双模型拆分（分类=Decision /v1/systemone，摘要=Vision Chat）、loopback 白名单、迁移、minConfidence、预热与 keep_alive、双探针、HUD 摘要行。真实 Ollama 双链路（含带图）已实测跑通。
+- **仍需真实环境验证**：双模型同时常驻（需服务端 `OLLAMA_MAX_LOADED_MODELS=2`）、真机截图质量。
+- **明确的 P1**：用户纠正学习、截图自动清理、细粒度摘要/OCR（阶段 2/3）。

@@ -1,12 +1,11 @@
-// 真实 Ollama 链路验证探针：与 src/main/ai-service/index.ts 完全相同的调用形态
-// （OpenAI SDK + loopback baseURL + data:image/jpeg base64）。
-// 输出验证矩阵：文本分类 + 视觉分类 + 摘要，逐项记录成功/失败与原因。只读 stdout，不落文件。
-import OpenAI from 'openai'
+// 真实 Ollama 双模型双接口验证探针：与 src/main/decision-client 与 src/main/summary-client
+// 完全相同的调用形态（systemone questions/criteria；chat /v1 + 原生 /api/chat 回退）。
+// 用 sharp 合成一张“代码编辑器”截图做带图请求。只读 stdout，不落文件。
 import sharp from 'sharp'
 
-const BASE_URL = process.env.DAYFILM_OLLAMA_URL ?? 'http://127.0.0.1:11434/v1'
-const TEXT_MODEL = process.env.DAYFILM_OLLAMA_TEXT_MODEL ?? 'qwen3:4b'
-const VISION_MODEL = process.env.DAYFILM_OLLAMA_VISION_MODEL ?? 'd1-omni:600m'
+const BASE_URL = process.env.DAYFILM_OLLAMA_URL ?? 'http://127.0.0.1:11434'
+const DECISION_MODEL = process.env.DAYFILM_OLLAMA_DECISION_MODEL ?? 'd1-omni:600m'
+const VISION_MODEL = process.env.DAYFILM_OLLAMA_VISION_MODEL ?? 'qwen3-vl:2b'
 
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400">
   <rect width="640" height="400" fill="#1e1e1e"/>
@@ -22,60 +21,83 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400">
 
 const imageBase64 = (await sharp(Buffer.from(svg)).jpeg({ quality: 90 }).toBuffer()).toString('base64')
 
-const client = new OpenAI({ baseURL: BASE_URL, apiKey: 'ollama', timeout: 120_000 })
-
-const projects = [
-  { id: 1, name: '写代码', description: '编程开发：编辑器、终端、Git' },
-  { id: 2, name: '购物', description: '浏览电商、比价、下单' }
-]
-const projectList = projects.map((p, i) => `${i + 1}. ${p.name} - ${p.description}`).join('\n')
-const classifyPrompt = `你是任务分类助手。用户的项目列表：
-${projectList}
-
-当前窗口：
-- 进程：Code.exe
-- 标题：app.ts - dayfilm - Visual Studio Code
-
-请判断当前窗口属于哪个项目，只输出数字1-${projects.length}，如果不匹配任何项目输出0。`
-
-async function tryCall(label, model, content) {
-  const t0 = Date.now()
-  try {
-    const res = await client.chat.completions.create({
-      model,
-      messages: [{ role: 'user', content }],
-      max_tokens: 100,
-      temperature: 0.1
-    })
-    const text = res.choices[0]?.message?.content?.trim() || ''
-    console.log(`[OK]   ${label} model=${model} answer=${JSON.stringify(text.slice(0, 60))} latencyMs=${Date.now() - t0}`)
-    return true
-  } catch (err) {
-    const status = err?.status ?? '?'
-    const message = err?.error?.message ?? err?.message ?? String(err)
-    console.log(`[FAIL] ${label} model=${model} status=${status} reason=${message}`)
-    return false
-  }
+async function postJson(url, body, timeoutMs = 120_000) {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs)
+  })
+  const text = await res.text()
+  return { ok: res.ok, status: res.status, text }
 }
 
-let anyOk = false
-// 1. 文本分类（无图）：验证 /v1 chat 与解析链路
-anyOk = (await tryCall('classify-text', TEXT_MODEL, classifyPrompt)) || anyOk
-// 2. 视觉分类（带图）：验证 multimodal 链路
-anyOk = (await tryCall('classify-vision', VISION_MODEL, [
-  { type: 'text', text: classifyPrompt },
-  { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${imageBase64}` } }
-])) || anyOk
-// 3. 摘要（带图，与 AiService.generateSummary 同形态）
-const summaryPrompt = `你是项目摘要助手。用户在“写代码”项目中工作了25分钟。
+// 1) 分类：DecisionClient 同形态（带图，keep_alive 常驻）
+const t0 = Date.now()
+const decision = await postJson(`${BASE_URL}/v1/systemone`, {
+  model: DECISION_MODEL,
+  state: JSON.stringify({ exe: 'Code', title: 'app.ts - dayfilm - Visual Studio Code' }),
+  images: [imageBase64],
+  keep_alive: -1,
+  questions: {
+    project: {
+      type: 'choice',
+      instructions: '用户当前在做哪个项目？',
+      criteria: { 1: '写代码 - 编程开发：编辑器、终端、Git', 2: '购物 - 浏览电商、比价、下单' }
+    }
+  }
+})
+if (decision.ok) {
+  const data = JSON.parse(decision.text)
+  const answer = data.answers?.project
+  console.log(
+    `[OK] classify-vision model=${DECISION_MODEL} choice=${answer?.choice} confidence=${answer?.confidence} latencyMs=${Date.now() - t0}`
+  )
+} else {
+  console.log(`[FAIL] classify-vision model=${DECISION_MODEL} status=${decision.status} ${decision.text.slice(0, 300)}`)
+}
 
-窗口标题样本：
-app.ts - dayfilm - Visual Studio Code
-
-请用一句话（不超过50个中文字符）总结用户在做什么。只输出摘要，不要解释。`
-anyOk = (await tryCall('summarize-vision', VISION_MODEL, [
-  { type: 'text', text: summaryPrompt },
-  { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${imageBase64}` } }
-])) || anyOk
-
-process.exitCode = anyOk ? 0 : 1
+// 2) 摘要：SummaryClient 同形态（/v1 优先，空 content 回退原生 /api/chat）
+const prompt = `你是任务摘要助手。用户在项目"写代码"（编程开发）中工作了一段时间。\n\n窗口标题：\napp.ts - dayfilm\n\n请用一句话（不超过 50 字）总结用户在做什么。只输出摘要，不要解释。`
+const t1 = Date.now()
+const viaV1 = await postJson(`${BASE_URL}/v1/chat/completions`, {
+  model: VISION_MODEL,
+  messages: [
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: prompt },
+        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${imageBase64}` } }
+      ]
+    }
+  ],
+  max_tokens: 800,
+  temperature: 0.3,
+  keep_alive: -1
+})
+if (viaV1.ok) {
+  const content = JSON.parse(viaV1.text).choices?.[0]?.message?.content?.trim() ?? ''
+  if (content.length > 0) {
+    console.log(`[OK] summarize-vision-v1 model=${VISION_MODEL} answer=${JSON.stringify(content.slice(0, 60))} latencyMs=${Date.now() - t1}`)
+  } else {
+    // thinking 模型把回答放进了 reasoning：回退原生接口（与客户端同策略）
+    const t2 = Date.now()
+    const native = await postJson(`${BASE_URL}/api/chat`, {
+      model: VISION_MODEL,
+      messages: [{ role: 'user', content: prompt, images: [imageBase64] }],
+      stream: false,
+      keep_alive: -1,
+      think: false
+    })
+    if (native.ok) {
+      const content2 = JSON.parse(native.text).message?.content?.trim() ?? ''
+      console.log(
+        `[OK] summarize-vision-native model=${VISION_MODEL} answer=${JSON.stringify(content2.slice(0, 60))} latencyMs=${Date.now() - t2} (v1 content empty, thinking model)`
+      )
+    } else {
+      console.log(`[FAIL] summarize-vision-native model=${VISION_MODEL} status=${native.status} ${native.text.slice(0, 300)}`)
+    }
+  }
+} else {
+  console.log(`[FAIL] summarize-vision-v1 model=${VISION_MODEL} status=${viaV1.status} ${viaV1.text.slice(0, 300)}`)
+}
