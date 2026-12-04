@@ -939,7 +939,9 @@ function buildRow(
   const stamp = withDate ? `${isoDate(scene.start).slice(5)} ` : ''
   const title = scene.kind === 'intermission' ? '离开键盘' : scene.title || '—'
   const titleCell = node('span', 'shot__title')
-  const project = scene.kind === 'shot' ? matchProject(scene, state.settings.projects) : null
+  // 规则 chip 只在不带 AI 项目时显示：有 projectId 时“项目”列就是唯一口径，不重复展示
+  const project =
+    scene.projectId == null && scene.kind === 'shot' ? matchProject(scene, state.settings.projects) : null
   if (project) titleCell.append(node('span', 'shot__project', project))
   // AI 分类的项目：独立“项目”列，颜色点取项目色
   const projectCell = node('span', 'shot__project-cell')
@@ -1157,8 +1159,11 @@ function updateTransport(): void {
   }
 
   ui.metricShot.textContent = scene ? fmtDuration(scene.seconds) : '—'
+  // 项目口径：AI 项目优先，没有 projectId 才回落到规则匹配（同镜头列表）
+  const aiProject =
+    scene && scene.projectId != null ? state.projects?.find((item) => item.id === scene.projectId) : undefined
   const project =
-    scene && scene.kind === 'shot' ? matchProject(scene, state.settings.projects) : null
+    scene && scene.kind === 'shot' ? (aiProject?.name ?? matchProject(scene, state.settings.projects)) : null
   ui.metricProject.hidden = project === null
   ui.metricProject.textContent = project ?? ''
 
