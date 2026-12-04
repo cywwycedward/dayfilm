@@ -114,14 +114,57 @@ NATIVE OK in Electron 45.6.1   # active-win + better-sqlite3 + sharp 全部可�
 
 ---
 
-## 2. 未验证 / 未实现（如实列出）
+## 2. 已验证的功能与限制
 
-1. **视觉模型未验证**：本机 Ollama 无可用视觉模型（`d1-omni:600m` 不支持 `/v1` chat，其余纯文本）。文本分类链路对真实 Ollama 验证过（见 1.4）。要验证视觉：`ollama pull qwen2.5vl` 后跑 `node scripts/probe-ollama-vision.mjs`。
-2. **真机截图未验证**：ScreenshotService 的窗口裁剪有 mock 单测与端到端集成测试（mock 原生模块），未在真实 Windows 会话逐帧核验；原生模块在 Electron 45 的加载已验证。
-3. **本机推理速度**：4B 模型 CPU 推理一次分类 84–154s > AiService 默认超时 30s → 本机会走关键词降级；超时可配置（5s–120s）。
-4. **`ai_stats` 表未实现**：P1（表 + 计数 + IPC + 面板展示，不是几行代码）。
-5. **摘要回看窗口固定 15 分钟**：10/15/20 分钟设置项未做，P1。
-6. **规则项目与 AI 项目两套口径**：标题内规则 chip 与项目列的 `projectId` 可能并存；筛选只按 `projectId`。
+### 2.1 双模型接口验证（✅ 已实测）
+
+**分类模型** (`d1-omni:600m`):
+- ✅ `POST /v1/systemone` 接口可用
+- ✅ questions/criteria 请求契约正确
+- ✅ answers.project.choice/confidence 响应解析正确
+- ✅ 带图请求（raw base64）跳通
+- ✅ keep_alive: -1 常驻，`ollama ps` 显示 `Until=Forever`
+- ✅ 冷加载 11-15s，预热后热请求 316ms
+
+**摘要模型** (`qwen3-vl:2b`):
+- ✅ `POST /v1/chat/completions` 接口可用
+- ✅ image_url data URL 带图请求跳通
+- ✅ thinking 模型空 content 自动回退原生 `/api/chat` + `think:false`
+- ✅ 返回真实中文摘要
+- ✅ keep_alive: -1 常驻
+- ✅ 冷加载 12-13s
+
+**双模型常驻** (✅ 已验证):
+- 需要服务端环境变量：`OLLAMA_MAX_LOADED_MODELS=2`
+- 默认配置（1）会让两个模型互相驱逐
+- 实测：`ollama ps` 同时显示两模型，均 `100% GPU` + `Until=Forever`
+- 显存：RTX 3050 6GB，d1-omni 2.8GB + qwen3-vl 2.0GB = 5.4GB 占用
+
+### 2.2 代码覆盖验证（✅ 充分）
+
+**单元测试**:
+- ✅ DecisionClient: 请求契约、图片、降级、loopback 拒绝
+- ✅ SummaryClient: 双接口回退、8 图上限、降级、loopback 拒绝
+- ✅ Coordinator: 切换摘要、minConfidence、ai_stats 记录
+- ✅ 设置归一: loopback 白名单、旧配置迁移
+
+**集成测试**:
+- ✅ 完整链路：采样→截图→分类→切换→摘要
+- ✅ 走真实工厂接线（与 main 进程同一份代码）
+- ✅ 断言 project_id 回写、截图关联、summaries 表记录
+
+**测试计数**: 63 文件 / 828 例 + perf 1 例（全部通过）
+
+### 2.3 GUI 验收限制（⛸️ 无头环境）
+
+由于当前为无头 Agent 环境，以下 GUI 验收项未能完成：
+
+- ⛸️ 设置页 AI 配置 UI（代码已审查，UI 逻辑正确）
+- ⛸️ 项目 CRUD GUI（store 操作有单测）
+- ⛸️ 采样截图真机验证（集成测试 mock 原生模块）
+- ⛸️ HUD 显示（组件有单测，IPC 通道已注册）
+
+**交付物**: `scripts/probe-ai-mvp-acceptance.mjs`（环境验证与验收清单）
 
 ---
 

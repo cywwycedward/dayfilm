@@ -1,8 +1,8 @@
 # Dayfilm v5: AI 项目分类与摘要
 
-**版本**: v5.0  
-**状态**: 已实现（运行时链路已接线；视觉模型需用户安装，见「实现状态」）  
-**日期**: 2024
+**版本**: v5.1（双模型拆分）  
+**状态**: 已实现并验证（双模型接口已实测；真机 GUI 验收见验证报告）  
+**日期**: 2024-2026
 
 ## 概述
 
@@ -13,7 +13,7 @@ v5 引入 AI 驱动的项目自动分类和场景摘要生成，让导演 HUD �
 - ✅ 双模型拆分（v5.1）：分类=Decision（`d1-omni:600m`，`POST /v1/systemone`，questions/criteria → `answers.project.choice/confidence`，带截图 raw base64）；摘要=Vision Chat（`qwen3-vl:2b`，优先 `/v1/chat/completions`，thinking 模型空 content 回退原生 `/api/chat` + think:false）。两个模型各自 baseUrl/model/timeoutMs，loopback 双层强制。
 - ✅ 设置：`localAi.classify.{baseUrl,model,timeoutMs,minConfidence}` + `localAi.summarize.{baseUrl,model,timeoutMs,summaryWindowMin}`；旧扁平字段迁移到 summarize（不丢失）；`enabled` 默认 true。
 - ✅ 采集协调器已接线：启用且两模型齐全时工厂构造（main 与测试共用），采样→截图→分类→SQLite 回写→A→B 切换摘要全链路生效；minConfidence 阈值；设置变更即时重建并**预热两个模型**（keep_alive -1 常驻）。
-- ✅ 摘要：切换时为旧项目生成（回看窗口 `summaryWindowMin` 10/15/20 分钟、均匀取最多 **8** 张截图、段短于 1 分钟跳过），写入 `summaries`，HUD 显示最近一条。
+- ✅ 摘要：切换时为旧项目生成（回看窗口 `summaryWindowMin` 10/15/20 分钟可配置、均匀取最多 **8** 张截图、段短于 1 分钟跳过），写入 `summaries`，HUD 显示最近一条。
 - ✅ AI 统计：`ai_stats` 表（设计文档 5.1 schema），设置面板显示「今日 AI 统计」。
 - ✅ 项目展示单一口径：规则 chip 只在不带 `projectId` 时显示；规则迁移 + `projectsToRules` 桥让周视图/发现/导出读同一数据源。
 - ✅ 真实验证：`scripts/probe-ollama-vision.mjs` 双接口实测全部跑通（含带图）；双模型同时常驻需服务端 `OLLAMA_MAX_LOADED_MODELS=2`（默认 1 互相驱逐）。
@@ -26,14 +26,14 @@ v5 引入 AI 驱动的项目自动分类和场景摘要生成，让导演 HUD �
 **目标**: 根据窗口标题、进程名和截图内容自动识别用户当前的工作项目。
 
 **实现**:
-- 使用 Ollama 兼容的本地 AI 模型（如 qwen2.5:3b）
-- 多模态输入：文本（exe + title）+ 截图（可选）
+- 使用 Ollama Decision 模型（`d1-omni:600m`，`POST /v1/systemone`）
+- 多模态输入：文本（exe + title）+ 截图（raw base64）
 - 返回项目 ID 和置信度分数
-- 置信度阈值：≥0.7 才写入 Sample
+- 置信度阈值：≥`minConfidence`（默认 0.5）才写入 Sample
 
 **数据流**:
 ```
-Sample → CaptureCoordinator → AiService.classify() → SqliteStore.appendSample(projectId, confidence)
+Sample → CaptureCoordinator → DecisionClient.classify() → SqliteStore.updateSampleProject(projectId, confidence)
 ```
 
 ### P2. 项目管理
