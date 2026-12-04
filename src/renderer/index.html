@@ -380,24 +380,41 @@
                 <div class="project-list" id="projectList"></div>
                 <button class="btn btn--primary" id="addProject" type="button">添加项目</button>
 
-                <h3 style="margin-top: 24px">AI 分类与摘要（本地 Ollama）</h3>
+                <h3 style="margin-top: 24px">AI 分类与摘要（两个本地模型）</h3>
                 <label class="switch"><input type="checkbox" id="localAiEnabled" /><span>启用 AI 分类与截图</span></label>
+
+                <h4>分类模型（Decision / systemone）</h4>
                 <div class="kv">
-                  <label class="kv__label" for="localAiBaseUrl">Ollama 地址（仅本机）</label>
-                  <input class="kv__input" id="localAiBaseUrl" type="text" placeholder="http://127.0.0.1:11434/v1" autocomplete="off" spellcheck="false" />
-                  <label class="kv__label" for="localAiClassifyModel">分类模型（Decision，如 d1-omni:600m）</label>
+                  <label class="kv__label" for="localAiClassifyUrl">地址（仅本机）</label>
+                  <input class="kv__input" id="localAiClassifyUrl" type="text" placeholder="http://127.0.0.1:11434" autocomplete="off" spellcheck="false" />
+                  <label class="kv__label" for="localAiClassifyModel">模型</label>
                   <input class="kv__input" id="localAiClassifyModel" type="text" placeholder="d1-omni:600m" autocomplete="off" spellcheck="false" />
-                  <label class="kv__label" for="localAiSummaryModel">摘要模型（Vision，如 qwen3-vl:2b）</label>
-                  <input class="kv__input" id="localAiSummaryModel" type="text" placeholder="qwen3-vl:2b" autocomplete="off" spellcheck="false" />
-                  <span class="kv__label">摘要回看窗口</span>
-                  <div class="fieldset__select" id="localAiWindow"></div>
-                  <span class="kv__label">模型常驻（keep_alive）</span>
-                  <div class="fieldset__select" id="localAiKeepAlive"></div>
+                  <label class="kv__label" for="localAiClassifyTimeout">超时（毫秒）</label>
+                  <input class="kv__input" id="localAiClassifyTimeout" type="number" min="5000" max="120000" step="1000" />
+                  <label class="kv__label" for="localAiMinConfidence">最低置信度（0–1）</label>
+                  <input class="kv__input" id="localAiMinConfidence" type="number" min="0" max="1" step="0.05" />
                 </div>
                 <div class="row-actions">
-                  <button class="btn btn--primary" id="localAiSave" type="button">保存</button>
                   <button class="btn btn--outline" id="localAiProbeClassify" type="button">测试分类</button>
+                </div>
+
+                <h4>摘要模型（Vision Chat）</h4>
+                <div class="kv">
+                  <label class="kv__label" for="localAiSummaryUrl">地址（仅本机）</label>
+                  <input class="kv__input" id="localAiSummaryUrl" type="text" placeholder="http://127.0.0.1:11434/v1" autocomplete="off" spellcheck="false" />
+                  <label class="kv__label" for="localAiSummaryModel">模型</label>
+                  <input class="kv__input" id="localAiSummaryModel" type="text" placeholder="qwen3-vl:2b" autocomplete="off" spellcheck="false" />
+                  <label class="kv__label" for="localAiSummaryTimeout">超时（毫秒）</label>
+                  <input class="kv__input" id="localAiSummaryTimeout" type="number" min="5000" max="120000" step="1000" />
+                  <span class="kv__label">摘要回看窗口</span>
+                  <div class="fieldset__select" id="localAiWindow"></div>
+                </div>
+                <div class="row-actions">
                   <button class="btn btn--outline" id="localAiProbeSummary" type="button">测试摘要</button>
+                </div>
+
+                <div class="row-actions">
+                  <button class="btn btn--primary" id="localAiSave" type="button">保存</button>
                 </div>
                 <p class="note-line" id="localAiStatus" role="status"></p>
                 <p class="note-line" id="localAiStats" role="status">今日 AI 统计：—</p>

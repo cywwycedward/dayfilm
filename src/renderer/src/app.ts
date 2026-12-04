@@ -13,7 +13,6 @@ import {
   AUTO_EXTRA_OPTIONS,
   BUILTIN_REDACT_TERMS,
   DEFAULT_SETTINGS,
-  KEEP_ALIVE_OPTIONS,
   RETENTION_OPTIONS,
   SAMPLE_INTERVAL_OPTIONS,
   SUMMARY_WINDOW_OPTIONS,
@@ -350,15 +349,18 @@ interface Ui {
   aiKeyClear: HTMLButtonElement
   aiStatus: HTMLElement
   localAiEnabled: HTMLInputElement
-  localAiBaseUrl: HTMLInputElement
+  localAiClassifyUrl: HTMLInputElement
   localAiClassifyModel: HTMLInputElement
+  localAiClassifyTimeout: HTMLInputElement
+  localAiMinConfidence: HTMLInputElement
+  localAiSummaryUrl: HTMLInputElement
   localAiSummaryModel: HTMLInputElement
+  localAiSummaryTimeout: HTMLInputElement
   localAiSave: HTMLButtonElement
   localAiProbeClassify: HTMLButtonElement
   localAiProbeSummary: HTMLButtonElement
   localAiStatus: HTMLElement
   localAiWindow: HTMLElement
-  localAiKeepAlive: HTMLElement
   localAiStats: HTMLElement
   shotStats: HTMLElement
   clearShots: HTMLButtonElement
@@ -389,7 +391,6 @@ let retentionSelect: SelectHandle | null = null
 let intervalSelect: SelectHandle | null = null
 let autoExtraSelect: SelectHandle | null = null
 let summaryWindowSelect: SelectHandle | null = null
-let keepAliveSelect: SelectHandle | null = null
 let windowMaximized = false
 
 /** 主进程并行改无边框窗口；未就绪时全部可选调用。 */
@@ -618,15 +619,18 @@ function collect(root: HTMLElement): Ui {
     aiKeyClear: pick<HTMLButtonElement>('aiKeyClear'),
     aiStatus: pick<HTMLElement>('aiStatus'),
     localAiEnabled: pick<HTMLInputElement>('localAiEnabled'),
-    localAiBaseUrl: pick<HTMLInputElement>('localAiBaseUrl'),
+    localAiClassifyUrl: pick<HTMLInputElement>('localAiClassifyUrl'),
     localAiClassifyModel: pick<HTMLInputElement>('localAiClassifyModel'),
+    localAiClassifyTimeout: pick<HTMLInputElement>('localAiClassifyTimeout'),
+    localAiMinConfidence: pick<HTMLInputElement>('localAiMinConfidence'),
+    localAiSummaryUrl: pick<HTMLInputElement>('localAiSummaryUrl'),
     localAiSummaryModel: pick<HTMLInputElement>('localAiSummaryModel'),
+    localAiSummaryTimeout: pick<HTMLInputElement>('localAiSummaryTimeout'),
     localAiSave: pick<HTMLButtonElement>('localAiSave'),
     localAiProbeClassify: pick<HTMLButtonElement>('localAiProbeClassify'),
     localAiProbeSummary: pick<HTMLButtonElement>('localAiProbeSummary'),
     localAiStatus: pick<HTMLElement>('localAiStatus'),
     localAiWindow: pick<HTMLElement>('localAiWindow'),
-    localAiKeepAlive: pick<HTMLElement>('localAiKeepAlive'),
     localAiStats: pick<HTMLElement>('localAiStats'),
     shotStats: pick<HTMLElement>('shotStats'),
     clearShots: pick<HTMLButtonElement>('clearShots')
@@ -1831,8 +1835,7 @@ function renderSettings(): void {
   retentionSelect?.setValue(String(settings.retentionDays))
   intervalSelect?.setValue(String(settings.sampleIntervalSec))
   autoExtraSelect?.setValue(String(settings.autoExtraUnderSec))
-  summaryWindowSelect?.setValue(String(settings.localAi.summaryWindowMin))
-  keepAliveSelect?.setValue(String(settings.localAi.keepAliveSec))
+  summaryWindowSelect?.setValue(String(settings.localAi.summarize.summaryWindowMin))
   const mode = settings.sound?.mode ?? 'projector'
   ui.soundModeProjector.classList.toggle('is-active', mode === 'projector')
   ui.soundModeProjector.setAttribute('aria-pressed', String(mode === 'projector'))
@@ -2973,44 +2976,84 @@ async function probeAi(): Promise<void> {
 function renderLocalAiSettings(): void {
   const local = state.settings.localAi
   ui.localAiEnabled.checked = local.enabled
-  if (document.activeElement !== ui.localAiBaseUrl) ui.localAiBaseUrl.value = local.baseUrl
-  if (document.activeElement !== ui.localAiClassifyModel) ui.localAiClassifyModel.value = local.classifyModel
-  if (document.activeElement !== ui.localAiSummaryModel) ui.localAiSummaryModel.value = local.summaryModel
-  const configured = local.baseUrl.trim().length > 0 && local.classifyModel.trim().length > 0 && local.summaryModel.trim().length > 0
-  ui.localAiProbeClassify.disabled = !configured
-  ui.localAiProbeSummary.disabled = !configured
+  if (document.activeElement !== ui.localAiClassifyUrl) ui.localAiClassifyUrl.value = local.classify.baseUrl
+  if (document.activeElement !== ui.localAiClassifyModel) ui.localAiClassifyModel.value = local.classify.model
+  if (document.activeElement !== ui.localAiClassifyTimeout) {
+    ui.localAiClassifyTimeout.value = String(local.classify.timeoutMs)
+  }
+  if (document.activeElement !== ui.localAiMinConfidence) {
+    ui.localAiMinConfidence.value = String(local.classify.minConfidence)
+  }
+  if (document.activeElement !== ui.localAiSummaryUrl) ui.localAiSummaryUrl.value = local.summarize.baseUrl
+  if (document.activeElement !== ui.localAiSummaryModel) ui.localAiSummaryModel.value = local.summarize.model
+  if (document.activeElement !== ui.localAiSummaryTimeout) {
+    ui.localAiSummaryTimeout.value = String(local.summarize.timeoutMs)
+  }
+  const classifyConfigured = local.classify.baseUrl.trim().length > 0 && local.classify.model.trim().length > 0
+  const summaryConfigured = local.summarize.baseUrl.trim().length > 0 && local.summarize.model.trim().length > 0
+  ui.localAiProbeClassify.disabled = !classifyConfigured
+  ui.localAiProbeSummary.disabled = !summaryConfigured
   if (!local.enabled) ui.localAiStatus.textContent = '已关闭：不会截图也不会调用模型。'
-  else if (!configured) ui.localAiStatus.textContent = '填好本机 Ollama 地址与两个模型名后才会工作。'
+  else if (!classifyConfigured) ui.localAiStatus.textContent = '填好分类模型的地址与模型名后才会工作。'
+  else if (!summaryConfigured) ui.localAiStatus.textContent = '填好摘要模型的地址与模型名后才会工作。'
   else ui.localAiStatus.textContent = ''
 }
 
 async function saveLocalAi(): Promise<void> {
+  const local = state.settings.localAi
+  const classifyTimeout = Math.round(Number(ui.localAiClassifyTimeout.value) || local.classify.timeoutMs)
+  const summaryTimeout = Math.round(Number(ui.localAiSummaryTimeout.value) || local.summarize.timeoutMs)
+  const minConfidence = Number(ui.localAiMinConfidence.value)
   const next = {
     enabled: ui.localAiEnabled.checked,
-    baseUrl: ui.localAiBaseUrl.value.trim(),
-    classifyModel: ui.localAiClassifyModel.value.trim(),
-    summaryModel: ui.localAiSummaryModel.value.trim()
+    classify: {
+      ...local.classify,
+      baseUrl: ui.localAiClassifyUrl.value.trim(),
+      model: ui.localAiClassifyModel.value.trim(),
+      timeoutMs: classifyTimeout,
+      minConfidence: Number.isFinite(minConfidence) ? Math.min(1, Math.max(0, minConfidence)) : local.classify.minConfidence
+    },
+    summarize: {
+      ...local.summarize,
+      baseUrl: ui.localAiSummaryUrl.value.trim(),
+      model: ui.localAiSummaryModel.value.trim(),
+      timeoutMs: summaryTimeout
+    }
   }
-  const saved = await applySettings({ localAi: { ...state.settings.localAi, ...next } })
+  const saved = await applySettings({ localAi: next })
   if (saved) renderLocalAiSettings()
 }
 
-async function probeLocalAiConnection(): Promise<void> {
+async function probeClassifyConnection(): Promise<void> {
   ui.localAiProbeClassify.disabled = true
-  ui.localAiProbeSummary.disabled = true
-  ui.localAiStatus.textContent = '正在连接…'
+  ui.localAiStatus.textContent = '正在测试分类接口…'
   try {
     const result = await state.source.localAiProbe({
-      baseUrl: ui.localAiBaseUrl.value.trim(),
-      classifyModel: ui.localAiClassifyModel.value.trim(),
-      summaryModel: ui.localAiSummaryModel.value.trim(),
-      timeoutMs: state.settings.localAi.timeoutMs
+      baseUrl: ui.localAiClassifyUrl.value.trim(),
+      model: ui.localAiClassifyModel.value.trim(),
+      timeoutMs: Number(ui.localAiClassifyTimeout.value) || state.settings.localAi.classify.timeoutMs
     })
     ui.localAiStatus.textContent = result.ok ? result.detail : `连接失败：${result.detail}`
   } catch (error) {
     ui.localAiStatus.textContent = `连接失败：${messageOf(error)}`
   } finally {
     ui.localAiProbeClassify.disabled = false
+  }
+}
+
+async function probeSummaryConnection(): Promise<void> {
+  ui.localAiProbeSummary.disabled = true
+  ui.localAiStatus.textContent = '正在测试摘要接口…'
+  try {
+    const result = await state.source.summaryAiProbe({
+      baseUrl: ui.localAiSummaryUrl.value.trim(),
+      model: ui.localAiSummaryModel.value.trim(),
+      timeoutMs: Number(ui.localAiSummaryTimeout.value) || state.settings.localAi.summarize.timeoutMs
+    })
+    ui.localAiStatus.textContent = result.ok ? result.detail : `连接失败：${result.detail}`
+  } catch (error) {
+    ui.localAiStatus.textContent = `连接失败：${messageOf(error)}`
+  } finally {
     ui.localAiProbeSummary.disabled = false
   }
 }
@@ -3630,10 +3673,10 @@ function bindEvents(): void {
     void saveLocalAi()
   })
   ui.localAiProbeClassify.addEventListener('click', () => {
-    void probeLocalAiConnection()
+    void probeClassifyConnection()
   })
   ui.localAiProbeSummary.addEventListener('click', () => {
-    void probeLocalAiConnection()
+    void probeSummaryConnection()
   })
   ui.clearShots.addEventListener('click', () => {
     void clearShots()
@@ -3806,21 +3849,13 @@ export async function boot(): Promise<void> {
   summaryWindowSelect = createSelect({
     label: '摘要回看窗口',
     options: SUMMARY_WINDOW_OPTIONS.map((option) => ({ value: String(option.value), label: option.label })),
-    value: String(state.settings.localAi.summaryWindowMin),
+    value: String(state.settings.localAi.summarize.summaryWindowMin),
     onChange: (value) => {
-      void applySettings({ localAi: { ...state.settings.localAi, summaryWindowMin: Number(value) } })
+      const local = state.settings.localAi
+      void applySettings({ localAi: { ...local, summarize: { ...local.summarize, summaryWindowMin: Number(value) } } })
     }
   })
   ui.localAiWindow.replaceChildren(summaryWindowSelect.element)
-  keepAliveSelect = createSelect({
-    label: '模型常驻',
-    options: KEEP_ALIVE_OPTIONS.map((option) => ({ value: String(option.value), label: option.label })),
-    value: String(state.settings.localAi.keepAliveSec),
-    onChange: (value) => {
-      void applySettings({ localAi: { ...state.settings.localAi, keepAliveSec: Number(value) } })
-    }
-  })
-  ui.localAiKeepAlive.replaceChildren(keepAliveSelect.element)
   // 最大化状态由主进程推送；桥接缺席时忽略
   windowBridge?.onMaximizeChange?.((maximized) => applyWindowMaximized(maximized))
   renderDates()

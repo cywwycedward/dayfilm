@@ -55,8 +55,10 @@ export interface DayfilmSource {
   updateProject(id: number, name: string, description: string): Promise<void>
   /** 删除项目。 */
   deleteProject(id: number): Promise<void>
-  /** 本地项目 AI 的"测试连接"。 */
-  localAiProbe(config: { baseUrl: string; classifyModel: string; summaryModel: string; timeoutMs: number }): Promise<{ ok: boolean; detail: string }>
+  /** 分类模型的“测试连接”。 */
+  localAiProbe(config: { baseUrl: string; model: string; timeoutMs: number }): Promise<{ ok: boolean; detail: string }>
+  /** 摘要模型的“测试连接”。 */
+  summaryAiProbe(config: { baseUrl: string; model: string; timeoutMs: number }): Promise<{ ok: boolean; detail: string }>
   /** 截图目录占用。 */
   screenshotStats(): Promise<{ files: number; bytes: number }>
   /** 删除全部截图。 */
@@ -104,6 +106,7 @@ function liveSource(api: DayfilmApi): DayfilmSource {
     updateProject: (id, name, description) => exposed.updateProject?.(id, name, description) ?? missing('updateProject'),
     deleteProject: (id) => exposed.deleteProject?.(id) ?? missing('deleteProject'),
     localAiProbe: (config) => exposed.localAiProbe?.(config) ?? missing('localAiProbe'),
+    summaryAiProbe: (config) => exposed.summaryAiProbe?.(config) ?? missing('summaryAiProbe'),
     screenshotStats: () => exposed.screenshotStats?.() ?? missing('screenshotStats'),
     clearScreenshots: () => exposed.clearScreenshots?.() ?? missing('clearScreenshots'),
     aiStats: () => exposed.aiStats?.() ?? missing('aiStats')
@@ -368,6 +371,7 @@ function mockSource(): DayfilmSource {
       throw new Error('演示环境：不支持项目管理')
     },
     localAiProbe: async () => ({ ok: false, detail: '演示环境：不支持本地 AI' }),
+    summaryAiProbe: async () => ({ ok: false, detail: '演示环境：不支持本地 AI' }),
     screenshotStats: async () => ({ files: 0, bytes: 0 }),
     clearScreenshots: async () => ({ removed: 0, bytes: 0 }),
     aiStats: async () => ({

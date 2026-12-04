@@ -39,6 +39,7 @@ export const IPC = {
   deleteProject: 'dayfilm:delete-project',
   // 本地项目 AI 与截图（v5）
   localAiProbe: 'dayfilm:local-ai-probe',
+  summaryAiProbe: 'dayfilm:summary-ai-probe',
   screenshotStats: 'dayfilm:screenshot-stats',
   clearScreenshots: 'dayfilm:clear-screenshots',
   aiStats: 'dayfilm:ai-stats'
@@ -88,8 +89,10 @@ export interface DayfilmApi {
   updateProject(id: number, name: string, description: string): Promise<void>
   /** 删除项目。 */
   deleteProject(id: number): Promise<void>
-  /** 本地项目 AI 的"测试连接"：用提交的配置校验 loopback、连通与模型名（不写设置）。 */
-  localAiProbe(config: { baseUrl: string; classifyModel: string; summaryModel: string; timeoutMs: number }): Promise<{ ok: boolean; detail: string }>
+  /** 分类模型的“测试连接”：最小 /v1/systemone 请求并检查 answers（不写设置）。 */
+  localAiProbe(config: { baseUrl: string; model: string; timeoutMs: number }): Promise<{ ok: boolean; detail: string }>
+  /** 摘要模型的“测试连接”：最小 chat 请求并检查返回文本（thinking 模型自动回退原生接口）。 */
+  summaryAiProbe(config: { baseUrl: string; model: string; timeoutMs: number }): Promise<{ ok: boolean; detail: string }>
   /** 截图目录占用：文件数与总字节数。 */
   screenshotStats(): Promise<{ files: number; bytes: number }>
   /** 删除全部截图（文件与数据库记录），返回删除的文件数与字节数。 */

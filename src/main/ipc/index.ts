@@ -32,6 +32,7 @@ export const GUARDED_CHANNELS = {
   updateProject: IPC.updateProject,
   deleteProject: IPC.deleteProject,
   localAiProbe: IPC.localAiProbe,
+  summaryAiProbe: IPC.summaryAiProbe,
   screenshotStats: IPC.screenshotStats,
   clearScreenshots: IPC.clearScreenshots,
   aiStats: IPC.aiStats
@@ -115,6 +116,7 @@ export interface IpcDeps {
   updateProject(id: unknown, name: unknown, description: unknown): void
   deleteProject(id: unknown): void
   localAiProbe(config: unknown): Promise<{ ok: boolean; detail: string }>
+  summaryAiProbe(config: unknown): Promise<{ ok: boolean; detail: string }>
   screenshotStats(): { files: number; bytes: number }
   clearScreenshots(): { removed: number; bytes: number }
   aiStats(): { classify: AiOpStats; summarize: AiOpStats }
@@ -147,6 +149,7 @@ export function createHandlers(deps: IpcDeps): Record<GuardedChannel, GuardedHan
     [IPC.updateProject]: (id, name, description) => deps.updateProject(id, name, description),
     [IPC.deleteProject]: (id) => deps.deleteProject(id),
     [IPC.localAiProbe]: (config) => deps.localAiProbe(config),
+    [IPC.summaryAiProbe]: (config) => deps.summaryAiProbe(config),
     [IPC.screenshotStats]: () => deps.screenshotStats(),
     [IPC.clearScreenshots]: () => deps.clearScreenshots(),
     [IPC.aiStats]: () => deps.aiStats()
