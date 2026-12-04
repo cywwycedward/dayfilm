@@ -10,9 +10,9 @@ import type { DayRollup, LiveState, Sample, ScreenplayExport } from '../shared/t
 import { aiConfigured, probeModel, suggestStoriesWithModel } from './ai'
 import { AiService } from './ai-service'
 import { CaptureCoordinator } from './coordinator'
+import { createCoordinator } from './coordinator/factory'
 import { migrateProjectRules } from './migrations/project-rules'
 import { projectsToRules } from './migrations/project-rules'
-import { ScreenshotService } from './screenshot'
 import { loginItemSettings } from './autostart'
 import { createCapture, resolveCaptureScript, type Capture } from './capture'
 import { parseEdlDate, writeEdlFile } from './edl'
@@ -513,32 +513,11 @@ function onSample(raw: Sample): void {
 function buildCoordinator(): void {
   coordinator?.stop()
   coordinator = null
-  const local = settings.get().localAi
-  if (!local.enabled || !local.baseUrl || !local.model) return
   try {
-    const userData = app.getPath('userData')
-    const aiService = new AiService({
-      baseUrl: local.baseUrl,
-      model: local.model,
-      timeout: local.timeoutMs,
-      screenshotBaseDir: userData
-    })
-    const screenshotService = new ScreenshotService({
-      baseDir: userData,
-      quality: 90,
-      skipIdle: true,
-      idleThresholdMs: 60_000,
-      allowFullScreen: false
-    })
-    coordinator = new CaptureCoordinator({
-      screenshotService,
-      aiService,
-      store: sqliteStore,
-      getProjects: () =>
-        sqliteStore
-          .listProjects()
-          .map((project) => ({ id: project.id, name: project.name, description: project.description })),
-      classificationEnabled: true
+    coordinator = createCoordinator({
+      userData: app.getPath('userData'),
+      localAi: settings.get().localAi,
+      store: sqliteStore
     })
   } catch (error) {
     coordinator = null
