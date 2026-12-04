@@ -87,7 +87,7 @@ NATIVE OK in Electron 45.6.1   # active-win + better-sqlite3 + sharp 全部可�
 | 分类（systemone，带图，keep_alive -1） | `d1-omni:600m` | ✅ choice=1 / confidence=0.70，11.6s（含冷加载）；冷重载 14.8s |
 | 摘要（/v1 chat，image_url data URL，max_tokens 800） | `qwen3-vl:2b` | ✅ 返回真实中文摘要，12.9s（含冷加载）；thinking 模型在 800 token 预算下 content 直接可读 |
 | keep_alive -1 | 两者 | ✅ `ollama ps` 显示 `Until=Forever`、100% GPU |
-| 双模型同时常驻 | — | ❌ **不能**：`OLLAMA_MAX_LOADED_MODELS` 未设置（默认 1），加载第二个模型驱逐第一个（即使 keep_alive -1）。需服务端 `OLLAMA_MAX_LOADED_MODELS=2` 并重启 Ollama |
+| 双模型同时常驻 | — | ✅ **已验证**（`OLLAMA_MAX_LOADED_MODELS=2` + `OLLAMA_MODELS=D:\Ollama_models`）：`ollama ps` 同时显示 `d1-omni:600m` 2.8GB 与 `qwen3-vl:2b` 2.0GB，均 `100% GPU`、`Until=Forever`；热请求 d1-omni 316ms。默认配置（未设该变量）下加载第二个会驱逐第一个。显存：RTX 3050 6GB，双模型常驻后 used 5372 MiB / free 631 MiB |
 | 显存预算 | — | ✅ d1-omni 2.8GB + qwen3-vl 2.6GB（含上下文）在 6GB 内 |
 
 结论：

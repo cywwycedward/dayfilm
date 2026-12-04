@@ -72,15 +72,18 @@ npm run build       # ✅
 
 | 项 | 结果 |
 | --- | --- |
-| 分类（systemone，d1-omni:600m，带图） | ✅ choice=1 / confidence=0.70（11.6s 含冷加载）；冷重载 ~14.8s |
+| 分类（systemone，d1-omni:600m，带图） | ✅ choice=1 / confidence=0.70（11.6s 含冷加载）；冷重载 ~13.1–14.8s；**常驻后热请求 316ms** |
 | 摘要（/v1 chat，qwen3-vl:2b，带图） | ✅ 返回真实中文摘要（12.9s 含冷加载；max_tokens 800 时 thinking 模型的 content 直接可读） |
 | keep_alive -1 | ✅ `ollama ps` 显示 `Until=Forever`、100% GPU |
-| 双模型常驻 | ⚠️ **不能同时常驻**：本机 `OLLAMA_MAX_LOADED_MODELS` 未设置（Ollama 默认 1），加载第二个模型会驱逐第一个，即使 keep_alive -1。需要用户设置 `OLLAMA_MAX_LOADED_MODELS=2`（或 -1）并重启 Ollama；应用侧无法改服务端环境变量 |
-| 显存预算 | ✅ d1-omni 2.8GB + qwen3-vl 2.6GB（含上下文），6GB 预算内 |
+| 双模型同时常驻 | ✅ **已验证**：`OLLAMA_MAX_LOADED_MODELS=2` + `OLLAMA_MODELS=D:\Ollama_models` 下同时加载，`ollama ps` 实测两行：`d1-omni:600m` 2.8GB / `qwen3-vl:2b` 2.0GB，均 `100% GPU`、`Until=Forever`。默认（未设该变量）时加载第二个会驱逐第一个 |
+| 显存预算 | ✅ RTX 3050 6GB：双模型常驻后 `nvidia-smi` 实测 used 5372 MiB / free 631 MiB——刚好在 6GB 内；qwen3-vl 热请求偶发 16s（显存紧张时部分层溢到 CPU），d1-omni 稳定 316ms |
+| 模型文件位置 | 本机 Ollama 模型在 `D:\Ollama_models`（`OLLAMA_MODELS` 指向），不在默认 `%USERPROFILE%\.ollama` |
+
+> 建议永久设置：系统环境变量 `OLLAMA_MODELS=D:\Ollama_models` 与 `OLLAMA_MAX_LOADED_MODELS=2`，重启 Ollama 后双模型常驻。本次实验后已恢复用户原有托盘状态。
 
 ## 6. 仍然诚实存在的限制
 
-1. **双模型常驻依赖服务端配置**：需 `OLLAMA_MAX_LOADED_MODELS=2`（默认 1 会互相驱逐）；未配置时每次切换模型冷加载 11–15s，应用预热只能缓解不能根治。
+1. **双模型常驻依赖服务端配置**：需 `OLLAMA_MAX_LOADED_MODELS=2`（默认 1 会互相驱逐），且本机模型在 `D:\Ollama_models`（需 `OLLAMA_MODELS` 指向）；两项都已实测验证可行（见第 5 节）。未配置时每次切换模型冷加载 13–15s，应用预热只能缓解不能根治。
 2. **真机截图未验证**：ScreenshotService 的窗口裁剪逻辑有 mock 单测与端到端集成测试（mock 原生模块），未在真实 Windows 会话逐帧核验；原生模块在 Electron 45 的加载已验证。
 3. **本机推理速度**：d1-omni 冷加载 11–15s、qwen3-vl 冷加载 ~13s；预热后分类热请求 0.4s 级（用户实测）。默认超时（分类 60s / 摘要 120s）覆盖冷加载。
 4. **规则项目与 AI 项目仍是两套识别口径（展示已统一）**：同一镜头仍可能同时命中规则与 AI 分类，展示以 `projectId` 优先（规则 chip 隐藏）；筛选只按 `projectId`。规则迁移（首次启动）与 `projectsToRules` 桥把设置里的旧规则并入 SQLite，周视图/发现/导出读的是桥后的同一数据源。
