@@ -8,6 +8,8 @@ import { storyCandidates, type StorySuggestions } from '../shared/stories'
 import type { DayRollup, LiveState, Sample, ScreenplayExport } from '../shared/types'
 import { aiConfigured, probeModel, suggestStoriesWithModel } from './ai'
 import { CaptureCoordinator } from './coordinator'
+import { migrateProjectRules } from './migrations/project-rules'
+import { projectsToRules } from './migrations/project-rules'
 import { loginItemSettings } from './autostart'
 import { createCapture, resolveCaptureScript, type Capture } from './capture'
 import { parseEdlDate, writeEdlFile } from './edl'
@@ -115,6 +117,17 @@ function keptDays(): string[] {
   return days.filter((date) => date >= cutoff)
 }
 
+/** Get settings with SQLite projects as the source of truth */
+function getSettingsWithProjects(): Settings {
+  const baseSettings = settings.get()
+  const sqliteProjects = sqliteStore.listProjects()
+  const projectRules = projectsToRules(sqliteProjects)
+  return {
+    ...baseSettings,
+    projects: projectRules
+  }
+}
+
 function rollupFor(date: string): DayRollup {
   return cache.rollup(date, Date.now())
 }
@@ -131,7 +144,7 @@ function suggestDays(): DayRollup[] {
 /** 纯规则候选：不发网络请求，不写任何设置。 */
 function suggestStories(): StorySuggestions {
   try {
-    const rules = settings.get().projects
+    const rules = getSettingsWithProjects().projects
     return { candidates: storyCandidates(suggestDays(), rules), failure: null }
   } catch (error) {
     console.warn('[dayfilm] 读取最近 30 天失败', describeError(error))
@@ -145,7 +158,7 @@ async function aiStories(): Promise<StorySuggestions> {
   const ai = settings.get().ai
   if (!aiConfigured(ai)) return { candidates: base.candidates, failure: { kind: 'not-configured', detail: '模型通道未配置' } }
   const days = suggestDays()
-  const outcome = await suggestStoriesWithModel(ai, days, settings.get().projects)
+  const outcome = await suggestStoriesWithModel(ai, days, getSettingsWithProjects().projects)
   const merged = [...base.candidates]
   for (const candidate of outcome.candidates) {
     const clash = merged.some((item) => item.term.includes(candidate.term) || candidate.term.includes(item.term))
@@ -217,7 +230,7 @@ async function exportScreenplay(date: string): Promise<ScreenplayExport> {
   const target = ensureMarkdownPath(result.filePath)
   try {
     // 手记与项目规则参与导出（规格 R23.4 / R26.1）
-    const text = renderScreenplay(rollupFor(date), { note: notes.get(date), projects: settings.get().projects })
+    const text = renderScreenplay(rollupFor(date), { note: notes.get(date), projects: getSettingsWithProjects().projects })
     await writeFile(target, text, 'utf8')
   } catch (error) {
     throw new Error(`剧本保存失败：${describeWriteError(error)}`)
@@ -275,7 +288,7 @@ async function exportPdf(rawDate: unknown): Promise<{ path: string }> {
   const result = focused ? await dialog.showSaveDialog(focused, options) : await dialog.showSaveDialog(options)
   if (result.canceled || !result.filePath) return { path: '' }
   const target = ensureExtension(result.filePath, 'pdf')
-  const html = buildScriptHtml(rollupFor(date), { note: notes.get(date), projects: settings.get().projects })
+  const html = buildScriptHtml(rollupFor(date), { note: notes.get(date), projects: getSettingsWithProjects().projects })
   await writePdf(html, target)
   return { path: target }
 }
@@ -365,10 +378,10 @@ function registerIpc(): void {
     search: (query) => searchOutcome(query, { retained: keptDays, day: rollupFor }),
     previousEpisode: (date) =>
       typeof date === 'string' && DATE_PATTERN.test(date)
-        ? previousEpisode(date, { retained: keptDays, day: rollupFor, projects: () => settings.get().projects })
+        ? previousEpisode(date, { retained: keptDays, day: rollupFor, projects: () => getSettingsWithProjects().projects })
         : null,
     exportScreenplay: (date) => (typeof date === 'string' ? exportScreenplay(date) : { path: '' }),
-    getSettings: () => settings.get(),
+    getSettings: () => getSettingsWithProjects(),
     setSettings: (patch) => applySettings(patch),
     getNote: (date) => (typeof date === 'string' && DATE_PATTERN.test(date) ? notes.get(date) : ''),
     setNote: (date, text) => {
@@ -673,7 +686,7 @@ function setupPowerMonitor(): void {  powerMonitor.on('suspend', () => {
 if (app.requestSingleInstanceLock()) {
   app.on('second-instance', () => showWindow())
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     const root = app.getPath('userData')
     
     // 检查并执行 JSONL → SQLite 迁移
@@ -697,6 +710,9 @@ if (app.requestSingleInstanceLock()) {
     marks = new MarksStore(root)
     store = new DayStore(root)
     sqliteStore = new SqliteStore(join(root, 'dayfilm.db'))
+    
+    // Migrate legacy ProjectRule terms to SQLite projects
+    await migrateProjectRules(settings.get().projects, sqliteStore)
     cache = new DayCache({
       load: (date) => store.readDay(date),
       keep: SELF_EXE.length > 0 ? (sample) => sample.exe !== SELF_EXE : undefined,
