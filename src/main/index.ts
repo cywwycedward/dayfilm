@@ -8,8 +8,8 @@ import type { Settings } from '../shared/settings'
 import { storyCandidates, type StorySuggestions } from '../shared/stories'
 import type { AiOpStats, DayRollup, LiveState, Sample, ScreenplayExport } from '../shared/types'
 import { aiConfigured, probeModel, suggestStoriesWithModel } from './ai'
-import { DecisionClient } from './decision-client'
-import { SummaryClient } from './summary-client'
+import { probeDecision } from './decision-client'
+import { probeSummary } from './summary-client'
 import { CaptureCoordinator } from './coordinator'
 import { createCoordinator } from './coordinator/factory'
 import { migrateProjectRules } from './migrations/project-rules'
@@ -424,7 +424,8 @@ function registerIpc(): void {
       }
       sqliteStore.deleteProject(id)
     },
-    localAiProbe: (config) => probeLocalAi(config),
+    localAiProbe: (config) => classifyProbe(config),
+    summaryAiProbe: (config) => summaryProbe(config),
     screenshotStats: () => screenshotUsage(),
     clearScreenshots: () => clearAllScreenshots(),
     aiStats: () => aiStatsToday()
@@ -454,17 +455,7 @@ function applySettings(patch: unknown): Settings {
   // 自动花絮阈值影响所有已加载日期的汇总：改了就把缓存全清，下次读取按新规则算
   if (next.autoExtraUnderSec !== before.autoExtraUnderSec) cache.invalidate()
   // 本地项目 AI 配置变了就重建协调器（关闭/缺配置时停用）
-  const localBefore = before.localAi
-  const localNext = next.localAi
-  if (
-    localNext.enabled !== localBefore.enabled ||
-    localNext.baseUrl !== localBefore.baseUrl ||
-    localNext.classifyModel !== localBefore.classifyModel ||
-    localNext.summaryModel !== localBefore.summaryModel ||
-    localNext.timeoutMs !== localBefore.timeoutMs ||
-    localNext.summaryWindowMin !== localBefore.summaryWindowMin ||
-    localNext.keepAliveSec !== localBefore.keepAliveSec
-  ) {
+  if (JSON.stringify(next.localAi) !== JSON.stringify(before.localAi)) {
     buildCoordinator()
   }
   // 采样/截图周期变了：重启采集进程带上新参数（暂停中则下次启动生效）
@@ -512,8 +503,9 @@ function onSample(raw: Sample): void {
 }
 
 /**
- * 构造（或停用）采集协调器：本地项目 AI 启用且配置齐全时才接线。
- * 非 loopback 或其它配置错误会被 AiService 拒绝，这里捕获后停用并告警。
+ * 构造（或停用）采集协调器：本地项目 AI 启用且两个模型都配置齐全时才接线。
+ * 非 loopback 或其它配置错误会被客户端构造器拒绝，这里捕获后停用并告警。
+ * 接线成功后预热两个模型（keep_alive -1 常驻），失败只记日志不阻塞启动。
  */
 function buildCoordinator(): void {
   coordinator?.stop()
@@ -524,57 +516,41 @@ function buildCoordinator(): void {
       localAi: settings.get().localAi,
       store: sqliteStore
     })
+    if (coordinator) {
+      void coordinator.prewarm().catch((error) => {
+        console.warn('[dayfilm] 本地模型预热失败', describeError(error))
+      })
+    }
   } catch (error) {
     coordinator = null
     console.warn('[dayfilm] 本地项目 AI 初始化失败，已停用', describeError(error))
   }
 }
 
-/** 本地项目 AI 的"测试连接"：用提交的配置（不落盘）校验 loopback、连通与模型名。 */
-async function probeLocalAi(config: unknown): Promise<{ ok: boolean; detail: string }> {
+/** 测试分类（Decision）：最小 systemone 请求并检查 answers。 */
+function classifyProbe(config: unknown): Promise<{ ok: boolean; detail: string }> {
+  return probeDecision(parseProbeConfig(config))
+}
+
+/** 测试摘要（Vision Chat）：最小 chat 请求并检查返回文本。 */
+function summaryProbe(config: unknown): Promise<{ ok: boolean; detail: string }> {
+  return probeSummary(parseProbeConfig(config))
+}
+
+/** 测试连接的入参归一：baseUrl/model/timeoutMs，缺字段时交给探针报可读错误。 */
+function parseProbeConfig(config: unknown): { baseUrl: string; model: string; timeoutMs: number } {
   if (typeof config !== 'object' || config === null || Array.isArray(config)) {
-    return { ok: false, detail: '配置不合法' }
+    return { baseUrl: '', model: '', timeoutMs: 30_000 }
   }
   const record = config as Record<string, unknown>
   const baseUrl = typeof record.baseUrl === 'string' ? record.baseUrl.trim() : ''
-  const classifyModel = typeof record.classifyModel === 'string' ? record.classifyModel.trim() : ''
-  const summaryModel = typeof record.summaryModel === 'string' ? record.summaryModel.trim() : ''
+  const model = typeof record.model === 'string' ? record.model.trim() : ''
   const timeoutMs =
     typeof record.timeoutMs === 'number' && Number.isFinite(record.timeoutMs) ? Math.round(record.timeoutMs) : 30_000
-  if (!baseUrl || !classifyModel || !summaryModel) {
-    return { ok: false, detail: '请先填写 Ollama 地址与两个模型名' }
+  if (!baseUrl || !model) {
+    return { baseUrl: '', model: '', timeoutMs }
   }
-  try {
-    const decisionClient = new DecisionClient({
-      baseUrl,
-      model: classifyModel,
-      timeout: Math.min(120_000, Math.max(5_000, timeoutMs)),
-      keepAliveSec: 0
-    })
-    const summaryClient = new SummaryClient({
-      baseUrl,
-      model: summaryModel,
-      timeout: Math.min(120_000, Math.max(5_000, timeoutMs)),
-      screenshotBaseDir: app.getPath('userData'),
-      keepAliveSec: 0
-    })
-    
-    // 测试分类模型连接
-    const classifyOk = await decisionClient.healthCheck()
-    if (!classifyOk) {
-      return { ok: false, detail: `分类模型 "${classifyModel}" 连接失败，请确认 Ollama 已启动且模型已安装` }
-    }
-    
-    // 测试摘要模型连接
-    const summaryOk = await summaryClient.healthCheck()
-    if (!summaryOk) {
-      return { ok: false, detail: `摘要模型 "${summaryModel}" 连接失败，请确认模型已安装` }
-    }
-    
-    return { ok: true, detail: `连接正常，分类模型 ${classifyModel}、摘要模型 ${summaryModel} 可用` }
-  } catch (error) {
-    return { ok: false, detail: `配置不可用：${error instanceof Error ? error.message : String(error)}` }
-  }
+  return { baseUrl, model, timeoutMs }
 }
 
 /** 截图目录占用：递归统计文件数与字节数。 */

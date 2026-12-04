@@ -18,13 +18,15 @@ import type { SqliteStore } from '../store/sqlite'
 
 export interface CaptureCoordinatorConfig {
   screenshotService: ScreenshotService
-  decisionClient: DecisionClient | null  // null = AI disabled
-  summaryClient: SummaryClient | null    // null = AI disabled
+  decisionClient: DecisionClient | null  // null = 分类不可用（降级为规则）
+  summaryClient: SummaryClient | null    // null = 摘要不可用（确定性降级）
   store: SqliteStore
   getProjects: () => Project[]  // 获取当前项目列表
   classificationEnabled: boolean
-  /** 摘要回看窗口（毫秒），来自设置 localAi.summaryWindowMin */
+  /** 摘要回看窗口（毫秒），来自设置 localAi.summarize.summaryWindowMin */
   summaryWindowMs: number
+  /** 分类置信度低于此值时不落 project_id（来自设置 localAi.classify.minConfidence） */
+  minConfidence: number
 }
 
 interface PendingSample {
@@ -41,8 +43,8 @@ interface ProjectSegment {
   startedAt: number
 }
 
-/** 摘要截图与标题样本上限（MVP 固定值，回看窗口可配置）。 */
-const SUMMARY_MAX_SHOTS = 20
+/** 摘要截图与标题样本上限：最多 8 张（2B/6GB 现实预算，spec 同口径）。 */
+const SUMMARY_MAX_SHOTS = 8
 /** 段短于 1 分钟不值得总结。 */
 const SUMMARY_MIN_SEGMENT_MS = 60_000
 
@@ -185,16 +187,22 @@ export class CaptureCoordinator {
       const result = await this.config.decisionClient.classify({
         title: pending.sample.title,
         exe: pending.sample.exe,
-        projects
+        projects,
+        screenshotPath: pending.screenshotPath
       })
 
+      // 置信度低于阈值时不落项目（模型答了但拿不准）
+      const accepted =
+        result.projectId !== null && result.confidence >= this.config.minConfidence
+      const projectId = accepted ? result.projectId : null
+
       // 更新数据库中的 project_id
-      if (result.projectId !== null) {
-        this.config.store.updateSampleProject(pending.day, pending.sample.t, result.projectId, result.confidence)
+      if (projectId !== null) {
+        this.config.store.updateSampleProject(pending.day, pending.sample.t, projectId, result.confidence)
       }
 
       // 项目切换：A→B（B 可以是 null）时为 A 生成摘要
-      this.onProjectClassified(pending.day, pending.sample.t, result.projectId)
+      this.onProjectClassified(pending.day, pending.sample.t, projectId)
 
       // 统计：模型路径成功（含“不匹配任何项目”的 null），关键词降级算失败
       this.config.store.recordAiStat(
@@ -287,6 +295,23 @@ export class CaptureCoordinator {
    */
   stop(): void {
     this.classificationQueue = []
+  }
+
+  /**
+   * 预热两个模型（keep_alive -1 常驻）：启动/启用时调用，失败只记日志不阻塞。
+   * d1-omni 冷加载约 28s、qwen3-vl 约 3s，预热后实际请求都是热的。
+   */
+  async prewarm(): Promise<void> {
+    const results = await Promise.allSettled([
+      this.config.decisionClient?.prewarm() ?? Promise.resolve(false),
+      this.config.summaryClient?.prewarm() ?? Promise.resolve(false)
+    ])
+    const [decisionOk, summaryOk] = results.map((r) => (r.status === 'fulfilled' ? r.value : false))
+    if (!decisionOk || !summaryOk) {
+      console.warn(
+        `[CaptureCoordinator] Prewarm incomplete: decision=${decisionOk ? 'ok' : 'failed'}, summary=${summaryOk ? 'ok' : 'failed'}`
+      )
+    }
   }
 
   /**

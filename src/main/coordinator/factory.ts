@@ -1,7 +1,8 @@
 /**
  * 采集协调器工厂：main 进程与集成测试共用同一套接线逻辑。
- * 本地项目 AI 启用且配置齐全时返回协调器；否则返回 null（不截图、不调用模型）。
- * v5.1: 使用 DecisionClient（分类）+ SummaryClient（摘要）双客户端架构。
+ * 本地项目 AI 启用且两个模型都配置齐全时返回协调器；否则返回 null。
+ * v5.1: 分类走 DecisionClient（/v1/systemone，d1-omni），摘要走 SummaryClient
+ * （/v1/chat/completions，qwen3-vl:2b），两个模型各自配置、各自 loopback 校验。
  */
 import type { LocalAiSettings } from '../../shared/settings'
 import { DecisionClient } from '../decision-client'
@@ -19,23 +20,24 @@ export interface CoordinatorFactoryOptions {
 
 export function createCoordinator(options: CoordinatorFactoryOptions): CaptureCoordinator | null {
   const local = options.localAi
-  if (!local.enabled || !local.baseUrl || !local.classifyModel || !local.summaryModel) return null
-  
+  const classify = local.classify
+  const summarize = local.summarize
+  if (!local.enabled || !classify.baseUrl || !classify.model || !summarize.baseUrl || !summarize.model) return null
+
   const decisionClient = new DecisionClient({
-    baseUrl: local.baseUrl,
-    model: local.classifyModel,
-    timeout: local.timeoutMs,
-    keepAliveSec: local.keepAliveSec
+    baseUrl: classify.baseUrl,
+    model: classify.model,
+    timeout: classify.timeoutMs,
+    screenshotBaseDir: options.userData
   })
-  
+
   const summaryClient = new SummaryClient({
-    baseUrl: local.baseUrl,
-    model: local.summaryModel,
-    timeout: local.timeoutMs,
-    screenshotBaseDir: options.userData,
-    keepAliveSec: local.keepAliveSec
+    baseUrl: summarize.baseUrl,
+    model: summarize.model,
+    timeout: summarize.timeoutMs,
+    screenshotBaseDir: options.userData
   })
-  
+
   const screenshotService = new ScreenshotService({
     baseDir: options.userData,
     quality: 90,
@@ -43,7 +45,7 @@ export function createCoordinator(options: CoordinatorFactoryOptions): CaptureCo
     idleThresholdMs: 60_000,
     allowFullScreen: false
   })
-  
+
   return new CaptureCoordinator({
     screenshotService,
     decisionClient,
@@ -56,6 +58,7 @@ export function createCoordinator(options: CoordinatorFactoryOptions): CaptureCo
         description: project.description
       })),
     classificationEnabled: true,
-    summaryWindowMs: local.summaryWindowMin * 60_000
+    summaryWindowMs: summarize.summaryWindowMin * 60_000,
+    minConfidence: classify.minConfidence
   })
 }
