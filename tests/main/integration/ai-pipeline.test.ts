@@ -15,8 +15,8 @@ vi.mock('screenshot-desktop', () => ({
     const sharp = (await import('sharp')).default
     return await sharp({
       create: {
-        width: 1920,
-        height: 1080,
+        width: 640,
+        height: 360,
         channels: 4,
         background: { r: 255, g: 255, b: 255, alpha: 1 }
       }
@@ -25,7 +25,8 @@ vi.mock('screenshot-desktop', () => ({
 }))
 
 vi.mock('active-win', () => ({
-  default: vi.fn(async () => ({ bounds: { x: 100, y: 100, width: 800, height: 600 } }))
+  // 窗口 800×600 超出 640×360 的模拟屏幕：客户端会夹紧裁剪，仍是真实路径
+  default: vi.fn(async () => ({ bounds: { x: 10, y: 10, width: 800, height: 600 } }))
 }))
 
 vi.stubGlobal(
@@ -204,14 +205,20 @@ describe('AI Pipeline Integration', () => {
       await coordinator.handleSample(day, sample)
     }
 
-    // 分类回写 project_id + 截图关联 + 切换后摘要落库（LiveState 的口径）
-    await vi.waitFor(() => {
-      const stored = store.readDaySamples(day)
-      expect(stored).toHaveLength(4)
-      expect(stored[0].projectId).toBe(1)
-      expect(store.getScreenshots(stored[0].id)).not.toHaveLength(0)
-      expect(store.latestSummary(1)).not.toBeNull()
-    })
+    // 分类回写 project_id + 截图关联 + 切换后摘要落库（LiveState 的口径）。
+    // 截图管线（sharp 建图→裁剪→JPEG→写盘→DB 关联）与分类/摘要在同一事件循环里
+    // 并发跑，62 个测试 worker 并行时 CPU 争用可能超过 vi.waitFor 默认的 1s 预算：
+    // 显式给 10s，断言本身不变（仍要求截图确实关联上）。
+    await vi.waitFor(
+      () => {
+        const stored = store.readDaySamples(day)
+        expect(stored).toHaveLength(4)
+        expect(stored[0].projectId).toBe(1)
+        expect(store.getScreenshots(stored[0].id)).not.toHaveLength(0)
+        expect(store.latestSummary(1)).not.toBeNull()
+      },
+      { timeout: 10_000, interval: 100 }
+    )
     coordinator.stop()
   })
 
