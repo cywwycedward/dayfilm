@@ -105,7 +105,23 @@ CREATE INDEX IF NOT EXISTS idx_summaries_project ON summaries(project_id);
 CREATE INDEX IF NOT EXISTS idx_summaries_time ON summaries(end_t DESC);
 ```
 
-> 摘要写入已实现：`CaptureCoordinator` 在 A→B 项目切换时调用 `AiService.generateSummary` 并 `createSummary` 落库；HUD 经 `latestSummary(projectId)` 显示最近一条。
+> 摘要写入已实现：`CaptureCoordinator` 在 A→B 项目切换时调用 `AiService.generateSummary` 并 `createSummary` 落库；HUD 经 `latestSummary(projectId)` 显示最近一条。回看窗口来自设置 `localAi.summaryWindowMin`（10/15/20 分钟）。
+
+### ai_stats
+
+```sql
+CREATE TABLE IF NOT EXISTS ai_stats (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  operation     TEXT    NOT NULL CHECK(operation IN ('classify', 'summarize')),
+  success       INTEGER NOT NULL CHECK(success IN (0, 1)),
+  latency_ms    INTEGER,
+  error_message TEXT,
+  created_at    INTEGER NOT NULL DEFAULT (strftime('%s', 'now') * 1000)
+);
+CREATE INDEX IF NOT EXISTS idx_ai_stats_operation ON ai_stats(operation, created_at);
+```
+
+协调器在每次分类/摘要调用后写入（成功/失败与耗时；关键词/确定性降级记为失败并带 `reasoning` 标记）。设置面板「今日 AI 统计」经 `dayfilm:ai-stats` 读本地零点起的聚合。
 
 ### 不存在的表
 
@@ -128,6 +144,8 @@ CREATE INDEX IF NOT EXISTS idx_summaries_time ON summaries(end_t DESC);
 | `getScreenshots(sampleId)` | 截图路径与缩略图 |
 | `createSummary({ projectId, content, startT, endT, ... })` | 写入一条项目摘要（A→B 切换时生成） |
 | `latestSummary(projectId)` | 该项目最近一条摘要内容，无则 `null` |
+| `recordAiStat(operation, success, latencyMs, error?)` | 记录一次分类/摘要调用 |
+| `aiStatsSince(sinceMs)` | 时间点以来的分类/摘要聚合（`AiStatsTotals`） |
 | `clearScreenshots()` | 删除全部截图记录 |
 | `cleanupScreenshotsBefore(date)` | 删除早于某日的截图记录 |
 | `close()` | 关闭连接 |

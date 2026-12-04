@@ -16,6 +16,9 @@
 | `4c0a639` | 摘要接线：协调器按项目段跟踪，A→B 切换时（B 可为“无项目”）为 A 生成摘要（回看 15 分钟、最多 20 张截图、段短于 1 分钟跳过），写入 `summaries` 表；`SqliteStore.createSummary/latestSummary/clearScreenshots`；`AiService.listModels` |
 | `33da776` | HUD 摘要行（窗口 360×220）；设置面板：本地 AI 分区（启用/地址/模型/测试连接）、采样周期下拉、截图占用+手动清理、恢复被删掉的故事线模型通道与候选 UI（此前主窗口启动即崩） |
 | `ab92e63` | 接线逻辑抽成 `src/main/coordinator/factory.ts`（main 与测试共用同一份）；端到端集成测试走真实工厂 |
+| `a0be87d` | 项目展示统一口径：镜头行与放映指标的规则 chip 只在不带 `projectId` 时显示（AI 项目在“项目”列）；规则→SQLite 迁移与 `projectsToRules` 桥保持单一数据源 |
+| `eca9559` | 摘要回看窗口设置（10/15/20 分钟）：`localAi.summaryWindowMin` 白名单 → 工厂 → 协调器，替换硬编码 15 分钟 |
+| `4ec5182` | `ai_stats` 表（设计文档 5.1）+ 协调器记录分类/摘要成功失败与耗时 + `dayfilm:ai-stats` IPC + 设置面板“今日 AI 统计” |
 
 ## 2. 现在真实存在的运行时链路
 
@@ -39,13 +42,15 @@
 | loopback 在设置层强制 | ✅ | `normalizeLocalAi`：非 loopback 基址回落到上一份合法值；`localAiProbe` 再拒一次 |
 | 采样/截图周期 2/5/10s | ✅ | 设置 → `capture.ps1 -IntervalMs` → 每周期一张截图；实测 `capture.ps1 -IntervalMs 2000` 输出合法 JSON |
 | 截图占用 + 手动清理 | ✅ | `dayfilm:screenshot-stats` / `dayfilm:clear-screenshots`；设置面板显示张数/大小 + 确认后清空 |
-| AI 统计（ai_stats 表） | ❌→P1 | 未做（不止是几行代码：表 + 计数 + IPC + 设置面板展示），已在文档标记 P1 |
+| 项目展示单一口径 | ✅ | 有 `projectId` 的镜头只显示“项目”列（规则 chip 隐藏）；放映指标同口径；规则迁移 + `projectsToRules` 桥保证周视图/发现/导出读同一数据源 |
+| 摘要回看窗口 10/15/20 分钟 | ✅ | 设置 → 工厂 → 协调器（`summaryWindowMs`）；设置变更重建协调器；白名单单测 |
+| AI 统计（ai_stats） | ✅ | `ai_stats` 表（设计文档 5.1 schema）+ 分类/摘要成功失败与耗时记录 + `dayfilm:ai-stats` + 设置面板“今日 AI 统计”；sqlite 单测 + 协调器统计断言 |
 
 ## 4. 验收命令（实测）
 
 ```powershell
 npm run typecheck   # ✅
-npm test            # ✅ 62 文件 / 826 例 → 再单独串行跑 perf（1 例）；连续 3 轮全绿
+npm test            # ✅ 62 文件 / 829 例 → 再单独串行跑 perf（1 例）；连续多轮全绿
 npm run build       # ✅
 ```
 
@@ -56,16 +61,12 @@ npm run build       # ✅
 ## 5. 仍然诚实存在的限制
 
 1. **视觉模型未验证**：本机 Ollama 无可用视觉模型（`d1-omni:600m` 不支持 `/v1` chat，其余纯文本）。文本分类链路对真实 Ollama 验证过（`translategemma:4b` 返回正确项目号）。要验证视觉：`ollama pull qwen2.5vl` 后跑 `node scripts/probe-ollama-vision.mjs`。
-2. **真机截图未验证**：ScreenshotService 的窗口裁剪逻辑有 mock 单测，未在真实 Windows 会话逐帧核验（本会话未启动 GUI）。代码路径与依赖加载已在 Electron 45 验证。
+2. **真机截图未验证**：ScreenshotService 的窗口裁剪逻辑有 mock 单测与端到端集成测试（mock 原生模块），未在真实 Windows 会话逐帧核验；原生模块在 Electron 45 的加载已验证。
 3. **本机推理速度**：4B 模型 CPU 推理一次分类 84–154s，远超默认 30s 超时 → 本机会走关键词降级。超时可通过设置调大，但真机可用性依赖 GPU/更小模型。
-4. **摘要回看窗口固定 15 分钟**（任务书里的 10/15/20 分钟设置项未做，P1）。
-5. **AI 统计（ai_stats）未做**（P1）。
-6. **规则项目与 AI 项目仍是两套口径**：标题内规则 chip 与项目列的 `projectId` 可能并存；筛选只按 `projectId`。
-7. **截图节流**：每采样周期一张（2s 周期 = 30 张/分），空闲 ≥60s 跳过；暂无自动清理策略（用户要求“暂时不清理”，手动入口已提供）。
+4. **规则项目与 AI 项目仍是两套识别口径（展示已统一）**：同一镜头仍可能同时命中规则与 AI 分类，展示以 `projectId` 优先（规则 chip 隐藏）；筛选只按 `projectId`。规则迁移（首次启动）与 `projectsToRules` 桥把设置里的旧规则并入 SQLite，周视图/发现/导出读的是桥后的同一数据源。
+5. **截图节流**：每采样周期一张（2s 周期 = 30 张/分），空闲 ≥60s 跳过；暂无自动清理策略（用户要求“暂时不清理”，手动入口已提供）。
 
 ## 6. 未做（保持 P1，不阻塞）
 
 - 用户纠正学习 / 细粒度摘要 / OCR / 项目自动发现（阶段 2/3）。
 - 截图自动清理（7 天原图/30 天缩略图）。
-- `ai_stats` 表与设置面板统计展示。
-- 摘要回看窗口设置项。

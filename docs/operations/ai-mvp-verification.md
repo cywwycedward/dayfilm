@@ -15,7 +15,7 @@
 
 ```powershell
 npm run typecheck   # ✅ 无错误（node + web 两个工程）
-npm test            # ✅ 63 个文件、827 个测试全部通过
+npm test            # ✅ 62 个文件、829 个测试全部通过 + perf 单独串行 1/1
 npm run build       # ✅ electron-vite build 成功
 npm run pack        # ✅ dist/win-unpacked，原生模块全部解包（见 1.3）
 ```
@@ -31,8 +31,9 @@ npm run pack        # ✅ dist/win-unpacked，原生模块全部解包（见 1.3
   2. 截图文件写入并关联（`screenshots` 表有记录）；
   3. 分类回写 `samples.project_id`（mock Ollama 返回项目 1）；
   4. Explorer 切换触发 A→B 摘要 → `summaries` 表有记录（`latestSummary(1)` 非空）。
-- 摘要单元测试（`tests/main/coordinator.test.ts`）：切换生成摘要落库；段短于 1 分钟跳过。
-- 设置层 loopback 强制（`tests/main/settings.test.ts`）：`localAi.baseUrl` 只接受 `localhost/127.0.0.1/[::1]` 的 http(s)，其它回落上一份；`sampleIntervalSec` 只接受 2/5/10。
+- 摘要单元测试（`tests/main/coordinator.test.ts`）：切换生成摘要落库；段短于 1 分钟跳过；分类/摘要调用写入 `ai_stats`（成功失败与耗时）。
+- `ai_stats` 单测（`tests/main/sqlite.test.ts`）：记录与聚合（count/success/fail/avgMs）、`since` 时间边界。
+- 设置层 loopback 强制（`tests/main/settings.test.ts`）：`localAi.baseUrl` 只接受 `localhost/127.0.0.1/[::1]` 的 http(s)，其它回落上一份；`sampleIntervalSec` 只接受 2/5/10；`localAi.summaryWindowMin` 只接受 10/15/20。
 - 采样周期实测：`capture.ps1 -IntervalMs 2000` 独立运行 5 秒输出 2 行合法 JSON（真实前台窗口采样，输出已丢弃）。
 - 测试连接通道：`dayfilm:local-ai-probe`（loopback 校验 + `/v1/models` 连通 + 模型名核对），单测覆盖参数校验（`tests/main/ipc.test.ts` 全通道注册）。
 
