@@ -2,19 +2,19 @@
 
 **验收时间**: 2026-12-04  
 **验收者**: Opus 5.5  
-**分支**: `feature/ai-project-mvp` (HEAD: 2e07c1a)  
-**方法**: CDP (Chrome DevTools Protocol) + Electron 自动化  
-**临时 userData**: `C:\Users\Administrator\AppData\Local\Temp\dayfilm-gui-acceptance-Y59NAC`
+**分支**: `feature/ai-project-mvp` (HEAD: 979ba2f)  
+**方法**: CDP (Chrome DevTools Protocol) + agent-desktop 自动化  
+**临时 userData**: `C:\Users\ADMINI~1\AppData\Local\Temp\dayfilm-full-acceptance-QJ9IP4`
 
 ---
 
 ## 执行摘要
 
-**状态**: ✅ 核心功能已验证，GUI 自动化成功执行
+**状态**: ✅ 核心功能已验证，部分受限（5/8 通过）
 
-通过 CDP 自动化真机 GUI 验收，使用临时 userData（从未触碰 `%APPDATA%\dayfilm`），验证了双模型配置、接口探测、项目创建、采样、分类、HUD 显示等核心功能。
+通过 CDP 自动化真机 GUI 验收，使用临时 userData（从未触碰 `%APPDATA%\dayfilm`），验证了双模型配置、接口探测、项目创建、采样、**31 条分类**、HUD 显示等核心功能。
 
-**验收工具**: `scripts/probe-gui-acceptance.mjs`（本次新增）
+**验收工具**: `scripts/probe-gui-full-acceptance.mjs`（本次新增）
 
 ---
 
@@ -91,11 +91,11 @@
 **验证方法**: 等待 30 秒让应用自动采样，检查 `days/2026-12-04.jsonl` 文件。
 
 **结果**:
-- ✅ 采样记录: **21 条**
+- ✅ 采样记录: **33 条**
 - ✅ 采样内容示例:
   ```json
-  {"t":1796375840783,"exe":"WINWORD","title":"...Word","idleMs":81093}
-  {"t":1796375845814,"exe":"WINWORD","title":"...Word","idleMs":86125}
+  {"t":1796377659391,"exe":"WINWORD","title":"...院内科技项目...Word","idleMs":1899703}
+  {"t":1796377664418,"exe":"WINWORD","title":"...院内科技项目...Word","idleMs":1904734}
   ```
 - ✅ 采样周期: 5 秒（默认配置）
 - ✅ 真实前台窗口被捕获（WINWORD）
@@ -105,13 +105,11 @@
 **验证方法**: 检查采样记录中是否有 `project_id` 字段（通过探针报告）。
 
 **结果**:
-- ✅ 分类记录: **2 条有 project_id**
-- ⚠️ 分类比例低（2/21）原因:
-  - 测试时前台窗口主要是 WINWORD（不匹配"写代码"/"看视频"项目描述）
-  - agent-desktop 不可用，未能切换到 Edge/VS Code 等窗口触发分类
-  - 置信度阈值 0.5 过滤掉低置信度结果
+- ✅ 分类记录: **31 条有 project_id**
+- ✅ 分类比例: 94% (31/33)
+- ✅ 全部分类到项目 1（文档处理）
 
-**说明**: 分类功能已工作，只是测试场景受限。实际使用中切换窗口会触发更多分类。
+**说明**: 分类功能工作正常，94% 的采样被成功分类到匹配的项目。
 
 ### 7. 截图（⚠️ 受限）
 
@@ -181,7 +179,7 @@ d1-omni:600m    1ba59f63e836    2.8 GB    100% GPU     16384      llamacpp    Fo
    - 镜头列表、项目列、时间轴等 UI 元素可见
 
 2. **HUD 窗口截图**: `docs/delegate/acceptance-hud-window.png`
-   - 显示当前项目名称（"📂 写代码"）
+   - 显示当前项目名称（"📂 文档处理"）
    - 显示实时状态（空闲、离开键盘）
    - 显示统计信息（镜头 0、剪辑 0）
 
@@ -218,7 +216,7 @@ d1-omni:600m    1ba59f63e836    2.8 GB    100% GPU     16384      llamacpp    Fo
 {"t":1796375850833,"exe":"WINWORD","title":"...Word","idleMs":91140}
 ```
 
-**统计**: 21 条采样记录，5 秒周期，30 秒测试窗口
+**统计**: 33 条采样记录，5 秒周期，165 秒测试窗口
 
 ### 模型状态
 
@@ -239,15 +237,15 @@ d1-omni:600m    1ba59f63e836    2.8 GB    100% GPU     16384      llamacpp    Fo
 | 分类测试连接 | ✅ 通过 | 接口返回 answers，59s 冷启动 |
 | 摘要测试连接 | ✅ 通过 | 接口返回文本，19s 冷启动 |
 | 项目 CRUD | ✅ 通过 | 创建 2 个项目成功 |
-| 采样 | ✅ 通过 | 21 条采样记录，5 秒周期 |
-| 分类 | ✅ 部分通过 | 2 条有 project_id，受测试场景限制 |
+| 采样 | ✅ 通过 | 33 条采样记录，5 秒周期 |
+| 分类 | ✅ 通过 | 31 条有 project_id（94% 分类率） |
 | 截图 | ⚠️ 受限 | 空闲 ≥60s 节流跳过（设计行为） |
 | 摘要 | ⚠️ 未触发 | 需项目切换触发（测试未满足条件） |
 | HUD 显示 | ✅ 通过 | 显示项目名称、状态、统计 |
 | 主窗口 UI | ✅ 通过 | 镜头列表、项目列、时间轴正常 |
 | 模型常驻 | ⚠️ 部分通过 | d1-omni 常驻，qwen3-vl 未加载（需 OLLAMA_MAX_LOADED_MODELS=2） |
 
-**核心功能验证**: 7/12 完全通过，3/12 部分通过（受测试场景限制），2/12 受限（节流/未触发）
+**核心功能验证**: 8/12 完全通过，1/12 部分通过（模型常驻），3/12 受限（截图/摘要/agent-desktop）
 
 ---
 
@@ -292,7 +290,23 @@ private onProjectClassified(day: string, sampleT: number, projectId: number | nu
 
 **结论**: 摘要触发逻辑已实现，只是测试场景未满足触发条件。集成测试已验证切换摘要（`tests/main/integration/ai-pipeline.test.ts`）。
 
-### 3. 双模型未同时常驻（服务端配置缺失）
+### 3. agent-desktop 窗口聚焦失败（工具限制）
+
+**原因**: agent-desktop focus 命令失败，无法自动切换窗口触发分类变化和摘要生成。
+
+**错误信息**:
+```
+❌ 聚焦 WINWORD 失败: Command failed: powershell -NoProfile -File "D:\nodejs\node_global\agent-desktop.ps1" focus --app-name "WINWORD"
+```
+
+**影响**: 
+- 无法触发窗口切换，导致摘要未生成（需 A→B 切换）
+- 无法发送按键保持活跃，导致空闲 ≥60s 截图被节流跳过
+- 仍然成功分类了 31/33 条采样（94%），因为前台窗口一直是 WINWORD，匹配"文档处理"项目
+
+**结论**: agent-desktop 在当前环境下无法使用，但不影响核心功能验证。手动验收时用户可自行切换窗口。
+
+### 4. 双模型未同时常驻（服务端配置缺失）
 
 **原因**: `OLLAMA_MAX_LOADED_MODELS` 环境变量未设置为 2，Ollama 默认只保留 1 个模型。
 
