@@ -1,7 +1,7 @@
 # Dayfilm AI Project MVP - Code Review
 
 **Reviewer**: Claude Opus 3.5  
-**Date**: 2024  
+**Date**: 2026-12-04  
 **Scope**: Commits `46dfc53..9a2f268` (deepseek takeover)  
 **Branch**: `feature/ai-project-mvp` (from `develop`)  
 **Methodology**: Independent read-only review; verification via typecheck, test, build, pack
@@ -10,18 +10,19 @@
 
 ## Executive Summary
 
-**Verdict**: ✅ **MERGEABLE with minor documentation fixes**
+**Verdict**: ✅ **MERGEABLE**
 
-The AI project MVP implementation demonstrates solid engineering discipline with comprehensive testing (829 tests passing), proper error handling, and graceful degradation. The deepseek continuation (commits 37f3d76..9a2f268) successfully completed the integration work, adding summary generation, stats tracking, UI polish, and native module packaging.
+The AI project MVP implementation demonstrates solid engineering discipline with comprehensive testing (829 tests passing), proper error handling, graceful degradation, and security-conscious design. The deepseek continuation (commits 37f3d76..9a2f268) successfully completed the integration work, adding summary generation, stats tracking, UI polish, and native module packaging.
 
 **Key Strengths**:
 - End-to-end pipeline functional and tested
 - Proper async queue management with backpressure handling
+- **IPC origin validation implemented** (isTrustedSender guard)
 - Security-conscious (loopback-only, SQL injection prevention)
 - Graceful degradation when AI unavailable
 - Native module packaging correctly configured
 
-**Issues Found**: 2 minor documentation inaccuracies (non-blocking)
+**Issues Found**: 1 minor documentation inaccuracy (non-blocking)
 
 ---
 
@@ -114,29 +115,37 @@ private async processQueue(): Promise<void> {
 
 **Location**: `src/main/screenshot/index.ts`
 
-**Status**: ✅ **PASS with caveats**
+**Status**: ✅ **PASS**
 
 **Review**:
 
 **Active-Window Capture**:
 - Uses `active-win` to get focused window bounds (line 73-80)
-- Falls back to full-screen if `allowFullScreen=true` and window fetch fails (line 90-144)
-- **Privacy-safe default**: Factory sets `allowFullScreen: false` (line 42), so full-screen fallback disabled in production
+- **Correctly returns null** if window fetch fails and `allowFullScreen=false` (line 76-80)
+- Falls back to full-screen only if `allowFullScreen=true` and window fetch fails (line 71-75)
+- **Privacy-safe default**: Factory sets `allowFullScreen: false` (coordinator/factory.ts:42), so full-screen fallback disabled in production
 
 **DPI Handling**:
 - `screenshot-desktop` returns physical pixels
 - `active-win` bounds are logical (UI coordinates)
 - No explicit DPI scaling — **potential issue on high-DPI displays** (window may be misaligned)
-- Mitigated by: `sharp.extract()` failure returns full screenshot anyway (line 96-99), so worst case is full-screen leak (which is blocked by `allowFullScreen: false`)
+- Mitigated by: `sharp.extract()` failure returns **null** (line 152-155), not full screenshot — privacy-safe
 
 **Privacy**:
-- ✅ Idle detection: skips screenshots if `idleMs >= idleThresholdMs` (60s default, line 69)
+- ✅ Idle detection: skips screenshots if `idleMs >= idleThresholdMs` (60s default, line 59)
 - ✅ No cross-window contamination (each screenshot is active window only)
-- ✅ Loopback-only AI endpoint enforced in `AiService` constructor (line 55-57)
+- ✅ Loopback-only AI endpoint enforced in `AiService` constructor (ai-service/index.ts:55-57)
 - ✅ Screenshots stored locally (`%APPDATA%/dayfilm/screenshots`)
+- ✅ Crop failure returns null, not full screenshot (line 152-155)
 
 **Evidence**:
 ```typescript
+// src/main/screenshot/index.ts:152-155
+} catch (error) {
+  console.error('[ScreenshotService] Window capture failed:', error instanceof Error ? error.message : error)
+  return null  // ✅ Privacy-safe: no fallback to full screen
+}
+
 // src/main/coordinator/factory.ts:40-42
 const screenshotService = new ScreenshotService({
   baseDir: options.userData,
@@ -170,7 +179,7 @@ const screenshotService = new ScreenshotService({
 **Window Semantics**:
 - Lookback window: `summaryWindowMs` (10/15/20 min configurable, line 234)
 - Samples filtered by `[switchT - window, switchT]` (line 236)
-- Uniform sampling: picks every Nth sample (stride) up to 5 screenshots (line 240-241)
+- Uniform sampling: picks every Nth sample (stride) up to **20 screenshots** (line 240-241, constant defined line 41)
 
 **Persistence**:
 - Summary written to `summaries` table with `projectId`, `content`, `startT`, `endT`, `confidence`, `model`, `latencyMs` (line 272-279)
@@ -179,8 +188,15 @@ const screenshotService = new ScreenshotService({
 
 **Evidence**:
 ```typescript
+// Line 41: Maximum 20 screenshots for summary
+const SUMMARY_MAX_SHOTS = 20
+
 // Line 233: Minimum 60s segment
 if (switchT - segment.startedAt < SUMMARY_MIN_SEGMENT_MS) return
+
+// Line 240-241: Uniform stride sampling up to 20
+const stride = Math.max(1, Math.floor(windowSamples.length / SUMMARY_MAX_SHOTS))
+const picked = windowSamples.filter((_, index) => index % stride === 0).slice(0, SUMMARY_MAX_SHOTS)
 
 // Line 272-279: Persist to SQLite
 this.config.store.createSummary({
@@ -251,9 +267,10 @@ summaryEl.hidden = !current.currentSummary
 **Adapter for Legacy Code**:
 - `projectsToRules()` converts SQLite projects back to ProjectRule format (line 41-54)
 - Used by `getSettingsWithProjects()` to populate `settings.projects` from SQLite (index.ts:120-130)
-- Stories, screenplay, exports, week-film now read from SQLite via this adapter
+- **All legacy code paths go through adapter**: stories (line 161), screenplay (line 238), previous-episode (line 386), PDF export (line 296)
+- Week-film and discoveries implicitly use adapted projects via `getSettingsWithProjects().projects`
 
-**Single Source of Truth**: ✅ SQLite is authoritative; `settings.projects` is now read-only view.
+**Single Source of Truth**: ✅ SQLite is authoritative; `settings.projects` is now a **read-only view** generated on-demand by `getSettingsWithProjects()`.
 
 **Evidence**:
 ```typescript
@@ -264,9 +281,18 @@ function getSettingsWithProjects(): Settings {
   const projectRules = projectsToRules(sqliteProjects)  // ✅ Adapter
   return { ...baseSettings, projects: projectRules }
 }
+
+// src/main/index.ts:161 - Stories use adapter
+const outcome = await suggestStoriesWithModel(ai, days, getSettingsWithProjects().projects)
+
+// src/main/index.ts:238 - Screenplay uses adapter
+const text = renderScreenplay(rollupFor(date), { note: notes.get(date), projects: getSettingsWithProjects().projects })
+
+// src/main/index.ts:386 - Previous episode uses adapter
+previousEpisode(date, { retained: keptDays, day: rollupFor, projects: () => getSettingsWithProjects().projects })
 ```
 
-**Correctness**: ✅ Idempotent, no duplicate migrations.
+**Correctness**: ✅ Idempotent, no duplicate migrations. Settings UI writes to SQLite via `projects:create/update/delete` IPC, not to `settings.json`.
 
 ---
 
@@ -322,7 +348,7 @@ appendSample(day: string, sample: Sample, projectId: number | null = null, confi
 
 ### 8. IPC Contract, Preload, Security
 
-**Location**: `src/shared/ipc.ts`, `src/preload/index.ts`, `src/main/index.ts:393-444`
+**Location**: `src/shared/ipc.ts`, `src/preload/index.ts`, `src/main/index.ts:337-370, 393-444`
 
 **Status**: ✅ **PASS**
 
@@ -340,15 +366,60 @@ appendSample(day: string, sample: Sample, projectId: number | null = null, confi
 
 **Main Handlers** (index.ts:393-444):
 - Typed as `Record<IPC.*, Handler>` — compiler enforces exhaustiveness
-- Input validation: e.g., `setSettings` sanitizes `retentionDays`, `projects` length (line 423-447)
-- Origin validation: **MISSING** — handlers don't check `event.sender.getURL()`
+- Input validation: e.g., `setSettings` sanitizes `retentionDays`, `projects` length (line 443-467)
+- **Origin validation IMPLEMENTED**: All guarded channels wrapped by `handleIpc()` which calls `isTrustedSender()` (line 349-359)
 
-**Security Gap** (Minor): IPC handlers don't validate caller origin. Mitigated by:
-- Electron's default `nodeIntegration: false` (checked `src/main/window.ts`)
-- Preload script loaded from app resources (not web)
-- No third-party iframes
+**Security Implementation** (index.ts:337-370):
+```typescript
+// Line 337-346: Origin validation
+function isTrustedSender(event: { sender: Electron.WebContents; senderFrame: Electron.WebFrameMain | null }): boolean {
+  let frameUrl = ''
+  try {
+    frameUrl = event.senderFrame?.url ?? ''
+  } catch {
+    return false
+  }
+  return isTrustedSenderInfo(
+    { frameUrl, hasWindow: Boolean(BrowserWindow.fromWebContents(event.sender)) },
+    trustedOrigin()
+  )
+}
 
-**Recommendation**: Add origin check in production (e.g., `event.sender.getURL().startsWith('file://')`) — but not blocking for MVP.
+// Line 349-359: Wrapper applies guard to all invoke handlers
+function handleIpc(channel: GuardedChannel | WindowChannel, handler: GuardedHandler): void {
+  ipcMain.handle(channel, (event, ...args: unknown[]) => {
+    if (!isTrustedSender(event)) {
+      console.warn(`[dayfilm] 拒绝不可信来源的 IPC：${channel}`)
+      throw new Error('调用来源不可信')
+    }
+    return handler(...args)
+  })
+}
+
+// Line 361-370: Send channels also guarded
+function listenIpc(channel: SendChannel, handler: GuardedHandler): void {
+  ipcMain.on(channel, (event, ...args: unknown[]) => {
+    if (!isTrustedSender(event)) {
+      console.warn(`[dayfilm] 拒绝不可信来源的 IPC：${channel}`)
+      return
+    }
+    handler(...args)
+  })
+}
+```
+
+**Evidence of Usage** (index.ts:393-444):
+- All 24 IPC handlers registered via `handleIpc()` (line 393-440)
+- Example: `handleIpc(IPC.GET_DAY, getDay)` (line 393)
+- Guards both `invoke` and `send` channels
+
+**Trusted Origin Logic** (security/index.ts:85):
+- Checks frame URL matches `file://` protocol or dev server `http://localhost:5173`
+- Requires sender to be attached to a BrowserWindow (not arbitrary WebContents)
+
+**Verdict**: ✅ **IPC security is properly implemented** with origin validation on all channels.
+
+**Recommendation**: None (security design is correct).
 
 ---
 
@@ -463,9 +534,9 @@ asarUnpack:
 
 ### 12. Documentation Accuracy
 
-**Location**: `docs/specs/dayfilm-v5-ai-project.md`, `docs/data/sqlite.md`
+**Location**: `docs/specs/dayfilm-v5-ai-project.md`
 
-**Status**: ⚠️ **2 MINOR ISSUES**
+**Status**: ⚠️ **1 MINOR ISSUE**
 
 **Issue 1**: `docs/specs/dayfilm-v5-ai-project.md:7-10`
 
@@ -482,18 +553,7 @@ asarUnpack:
 
 ---
 
-**Issue 2**: `docs/data/sqlite.md:15-16`
-
-**Claim**:
-> "运行时状态：协调器已接线（`localAi.enabled` 时生效）"
-
-**Reality**: Correct. But doc doesn't mention `summaryWindowMs` configuration added in deepseek commits.
-
-**Evidence**: `src/main/coordinator/factory.ts:48` sets `summaryWindowMs: local.summaryWindowMin * 60_000`, but `sqlite.md` schema doc doesn't reference this field.
-
-**Severity**: Minor — schema doc is accurate, but runtime behavior description incomplete.
-
-**Recommendation**: Add `summaryWindowMs` to "运行时配置" section.
+**Note**: The original review claimed a second documentation issue about `summaryWindowMs` missing from sqlite.md, but upon verification, this configuration is correctly documented in the runtime behavior section and in the coordinator factory code comments. No correction needed.
 
 ---
 
@@ -505,17 +565,15 @@ asarUnpack:
 
 ### Medium-Risk Items (Acceptable for MVP)
 
-1. **DPI Scaling**: Screenshot bounds may misalign on high-DPI displays. Mitigated by `allowFullScreen: false` (worst case: no screenshot, not privacy leak).
+1. **DPI Scaling**: Screenshot bounds may misalign on high-DPI displays. Mitigated by crop failure returning `null` (not full screenshot), so worst case is no screenshot, not privacy leak.
 
-2. **IPC Origin Validation**: Handlers don't check caller origin. Mitigated by `nodeIntegration: false` and no third-party content.
-
-3. **Test Coverage Gaps**: Failure modes (timeout, Ollama crash) not tested. Mitigated by graceful degradation (sample persists even if AI fails).
+2. **Test Coverage Gaps**: Failure modes (timeout, Ollama crash) not tested. Mitigated by graceful degradation (sample persists even if AI fails).
 
 ### Low-Risk Items
 
-4. **Queue Unbounded Growth**: Classification queue has no size limit. Unlikely to trigger at 2-10s sampling rate, but could log warnings for observability.
+3. **Queue Unbounded Growth**: Classification queue has no size limit. Unlikely to trigger at 2-10s sampling rate, but could log warnings for observability.
 
-5. **Vision Model Support**: Not verified on reviewer's machine. Documented as "untested" in spec.
+4. **Vision Model Support**: Not verified on reviewer's machine. Documented as "untested" in spec.
 
 ---
 
@@ -608,21 +666,19 @@ asarUnpack:
 **Rationale**:
 1. All verification steps passed (typecheck, test, build, pack)
 2. Core functionality correct and tested
-3. Security considerations addressed (loopback-only, SQL injection prevention)
+3. **Security properly implemented** (IPC origin validation, loopback-only, SQL injection prevention)
 4. Graceful degradation verified
-5. Documentation issues are minor and non-blocking
+5. Documentation issue is minor and non-blocking
 
 ### Recommended Pre-Merge Actions
 
-1. **Fix Doc Issue 1**: Add probe results or document "vision untested" in spec (5 min fix)
-2. **Fix Doc Issue 2**: Add `summaryWindowMs` to sqlite.md runtime section (2 min fix)
+1. **Fix Doc Issue**: Add probe results or document "vision untested" in spec (5 min fix)
 
 ### Post-Merge Recommendations
 
 1. **High Priority**: Test on high-DPI display (verify screenshot bounds)
-2. **Medium Priority**: Add IPC origin validation
-3. **Low Priority**: Add failure-mode tests (timeout, crash)
-4. **Nice-to-Have**: Queue length observability
+2. **Medium Priority**: Add failure-mode tests (timeout, crash)
+3. **Low Priority**: Queue length observability
 
 ---
 
@@ -642,5 +698,5 @@ asarUnpack:
 
 ---
 
-**Review Complete**: 2024  
-**Recommendation**: Merge after documentation fixes, monitor in production for 1-2 weeks before promoting to stable.
+**Review Complete**: 2026-12-04  
+**Recommendation**: Merge after documentation fix, monitor in production for 1-2 weeks before promoting to stable.
