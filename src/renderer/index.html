@@ -385,14 +385,19 @@
                 <div class="kv">
                   <label class="kv__label" for="localAiBaseUrl">Ollama 地址（仅本机）</label>
                   <input class="kv__input" id="localAiBaseUrl" type="text" placeholder="http://127.0.0.1:11434/v1" autocomplete="off" spellcheck="false" />
-                  <label class="kv__label" for="localAiModel">模型（需支持视觉，如 qwen2.5vl）</label>
-                  <input class="kv__input" id="localAiModel" type="text" placeholder="qwen2.5vl:7b" autocomplete="off" spellcheck="false" />
+                  <label class="kv__label" for="localAiClassifyModel">分类模型（Decision，如 d1-omni:600m）</label>
+                  <input class="kv__input" id="localAiClassifyModel" type="text" placeholder="d1-omni:600m" autocomplete="off" spellcheck="false" />
+                  <label class="kv__label" for="localAiSummaryModel">摘要模型（Vision，如 qwen3-vl:2b）</label>
+                  <input class="kv__input" id="localAiSummaryModel" type="text" placeholder="qwen3-vl:2b" autocomplete="off" spellcheck="false" />
                   <span class="kv__label">摘要回看窗口</span>
                   <div class="fieldset__select" id="localAiWindow"></div>
+                  <span class="kv__label">模型常驻（keep_alive）</span>
+                  <div class="fieldset__select" id="localAiKeepAlive"></div>
                 </div>
                 <div class="row-actions">
                   <button class="btn btn--primary" id="localAiSave" type="button">保存</button>
-                  <button class="btn btn--outline" id="localAiProbe" type="button">测试连接</button>
+                  <button class="btn btn--outline" id="localAiProbeClassify" type="button">测试分类</button>
+                  <button class="btn btn--outline" id="localAiProbeSummary" type="button">测试摘要</button>
                 </div>
                 <p class="note-line" id="localAiStatus" role="status"></p>
                 <p class="note-line" id="localAiStats" role="status">今日 AI 统计：—</p>

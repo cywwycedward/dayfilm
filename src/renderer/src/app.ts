@@ -13,6 +13,7 @@ import {
   AUTO_EXTRA_OPTIONS,
   BUILTIN_REDACT_TERMS,
   DEFAULT_SETTINGS,
+  KEEP_ALIVE_OPTIONS,
   RETENTION_OPTIONS,
   SAMPLE_INTERVAL_OPTIONS,
   SUMMARY_WINDOW_OPTIONS,
@@ -350,11 +351,14 @@ interface Ui {
   aiStatus: HTMLElement
   localAiEnabled: HTMLInputElement
   localAiBaseUrl: HTMLInputElement
-  localAiModel: HTMLInputElement
+  localAiClassifyModel: HTMLInputElement
+  localAiSummaryModel: HTMLInputElement
   localAiSave: HTMLButtonElement
-  localAiProbe: HTMLButtonElement
+  localAiProbeClassify: HTMLButtonElement
+  localAiProbeSummary: HTMLButtonElement
   localAiStatus: HTMLElement
   localAiWindow: HTMLElement
+  localAiKeepAlive: HTMLElement
   localAiStats: HTMLElement
   shotStats: HTMLElement
   clearShots: HTMLButtonElement
@@ -385,6 +389,7 @@ let retentionSelect: SelectHandle | null = null
 let intervalSelect: SelectHandle | null = null
 let autoExtraSelect: SelectHandle | null = null
 let summaryWindowSelect: SelectHandle | null = null
+let keepAliveSelect: SelectHandle | null = null
 let windowMaximized = false
 
 /** 主进程并行改无边框窗口；未就绪时全部可选调用。 */
@@ -614,11 +619,14 @@ function collect(root: HTMLElement): Ui {
     aiStatus: pick<HTMLElement>('aiStatus'),
     localAiEnabled: pick<HTMLInputElement>('localAiEnabled'),
     localAiBaseUrl: pick<HTMLInputElement>('localAiBaseUrl'),
-    localAiModel: pick<HTMLInputElement>('localAiModel'),
+    localAiClassifyModel: pick<HTMLInputElement>('localAiClassifyModel'),
+    localAiSummaryModel: pick<HTMLInputElement>('localAiSummaryModel'),
     localAiSave: pick<HTMLButtonElement>('localAiSave'),
-    localAiProbe: pick<HTMLButtonElement>('localAiProbe'),
+    localAiProbeClassify: pick<HTMLButtonElement>('localAiProbeClassify'),
+    localAiProbeSummary: pick<HTMLButtonElement>('localAiProbeSummary'),
     localAiStatus: pick<HTMLElement>('localAiStatus'),
     localAiWindow: pick<HTMLElement>('localAiWindow'),
+    localAiKeepAlive: pick<HTMLElement>('localAiKeepAlive'),
     localAiStats: pick<HTMLElement>('localAiStats'),
     shotStats: pick<HTMLElement>('shotStats'),
     clearShots: pick<HTMLButtonElement>('clearShots')
@@ -1824,6 +1832,7 @@ function renderSettings(): void {
   intervalSelect?.setValue(String(settings.sampleIntervalSec))
   autoExtraSelect?.setValue(String(settings.autoExtraUnderSec))
   summaryWindowSelect?.setValue(String(settings.localAi.summaryWindowMin))
+  keepAliveSelect?.setValue(String(settings.localAi.keepAliveSec))
   const mode = settings.sound?.mode ?? 'projector'
   ui.soundModeProjector.classList.toggle('is-active', mode === 'projector')
   ui.soundModeProjector.setAttribute('aria-pressed', String(mode === 'projector'))
@@ -2965,10 +2974,11 @@ function renderLocalAiSettings(): void {
   const local = state.settings.localAi
   ui.localAiEnabled.checked = local.enabled
   if (document.activeElement !== ui.localAiBaseUrl) ui.localAiBaseUrl.value = local.baseUrl
-  // TODO: Split model UI - temporarily show classifyModel
-  if (document.activeElement !== ui.localAiModel) ui.localAiModel.value = local.classifyModel
+  if (document.activeElement !== ui.localAiClassifyModel) ui.localAiClassifyModel.value = local.classifyModel
+  if (document.activeElement !== ui.localAiSummaryModel) ui.localAiSummaryModel.value = local.summaryModel
   const configured = local.baseUrl.trim().length > 0 && local.classifyModel.trim().length > 0 && local.summaryModel.trim().length > 0
-  ui.localAiProbe.disabled = !configured
+  ui.localAiProbeClassify.disabled = !configured
+  ui.localAiProbeSummary.disabled = !configured
   if (!local.enabled) ui.localAiStatus.textContent = '已关闭：不会截图也不会调用模型。'
   else if (!configured) ui.localAiStatus.textContent = '填好本机 Ollama 地址与两个模型名后才会工作。'
   else ui.localAiStatus.textContent = ''
@@ -2978,30 +2988,30 @@ async function saveLocalAi(): Promise<void> {
   const next = {
     enabled: ui.localAiEnabled.checked,
     baseUrl: ui.localAiBaseUrl.value.trim(),
-    // TODO: Split model UI - temporarily save to classifyModel
-    classifyModel: ui.localAiModel.value.trim(),
-    summaryModel: ui.localAiModel.value.trim()
+    classifyModel: ui.localAiClassifyModel.value.trim(),
+    summaryModel: ui.localAiSummaryModel.value.trim()
   }
   const saved = await applySettings({ localAi: { ...state.settings.localAi, ...next } })
   if (saved) renderLocalAiSettings()
 }
 
 async function probeLocalAiConnection(): Promise<void> {
-  ui.localAiProbe.disabled = true
+  ui.localAiProbeClassify.disabled = true
+  ui.localAiProbeSummary.disabled = true
   ui.localAiStatus.textContent = '正在连接…'
   try {
-    // TODO: Split model UI - probe both models
     const result = await state.source.localAiProbe({
       baseUrl: ui.localAiBaseUrl.value.trim(),
-      classifyModel: ui.localAiModel.value.trim(),
-      summaryModel: ui.localAiModel.value.trim(),
+      classifyModel: ui.localAiClassifyModel.value.trim(),
+      summaryModel: ui.localAiSummaryModel.value.trim(),
       timeoutMs: state.settings.localAi.timeoutMs
     })
     ui.localAiStatus.textContent = result.ok ? result.detail : `连接失败：${result.detail}`
   } catch (error) {
     ui.localAiStatus.textContent = `连接失败：${messageOf(error)}`
   } finally {
-    ui.localAiProbe.disabled = false
+    ui.localAiProbeClassify.disabled = false
+    ui.localAiProbeSummary.disabled = false
   }
 }
 
@@ -3619,7 +3629,10 @@ function bindEvents(): void {
   ui.localAiSave.addEventListener('click', () => {
     void saveLocalAi()
   })
-  ui.localAiProbe.addEventListener('click', () => {
+  ui.localAiProbeClassify.addEventListener('click', () => {
+    void probeLocalAiConnection()
+  })
+  ui.localAiProbeSummary.addEventListener('click', () => {
     void probeLocalAiConnection()
   })
   ui.clearShots.addEventListener('click', () => {
@@ -3799,6 +3812,15 @@ export async function boot(): Promise<void> {
     }
   })
   ui.localAiWindow.replaceChildren(summaryWindowSelect.element)
+  keepAliveSelect = createSelect({
+    label: '模型常驻',
+    options: KEEP_ALIVE_OPTIONS.map((option) => ({ value: String(option.value), label: option.label })),
+    value: String(state.settings.localAi.keepAliveSec),
+    onChange: (value) => {
+      void applySettings({ localAi: { ...state.settings.localAi, keepAliveSec: Number(value) } })
+    }
+  })
+  ui.localAiKeepAlive.replaceChildren(keepAliveSelect.element)
   // 最大化状态由主进程推送；桥接缺席时忽略
   windowBridge?.onMaximizeChange?.((maximized) => applyWindowMaximized(maximized))
   renderDates()

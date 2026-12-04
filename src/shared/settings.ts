@@ -121,6 +121,14 @@ export const SUMMARY_WINDOW_OPTIONS: readonly { value: number; label: string }[]
   { value: 20, label: '20 分钟' }
 ] as const
 
+/** keep_alive 配置：模型保持加载的时间（秒），-1 表示常驻直到手动卸载。 */
+export const KEEP_ALIVE_OPTIONS: readonly { value: number; label: string }[] = [
+  { value: -1, label: '常驻（推荐）' },
+  { value: 300, label: '5 分钟' },
+  { value: 600, label: '10 分钟' },
+  { value: 0, label: '用完即卸载' }
+] as const
+
 export const RETENTION_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 7, label: '7 天' },
   { value: 30, label: '30 天' },
