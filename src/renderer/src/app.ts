@@ -136,6 +136,8 @@ interface State {
   settingsReady: boolean
   /** 项目列表（从 SqliteStore 加载） */
   projects: Project[]
+  /** 选中的项目筛选（null 表示显示所有） */
+  selectedProjectId: number | null
   panelOpen: boolean
   /** 用户主动选了历史日期；true 时跨零点不把视图拉回今天 */
   browsingHistory: boolean
@@ -224,6 +226,8 @@ interface Ui {
   withinAppCutCount: HTMLElement
   listCount: HTMLElement
   listHeading: HTMLElement
+  projectFilterRow: HTMLElement
+  projectFilter: HTMLSelectElement
   statsHeading: HTMLElement
   listScroll: HTMLElement
   spacer: HTMLElement
@@ -473,6 +477,8 @@ function collect(root: HTMLElement): Ui {
     withinAppCutCount: pick<HTMLElement>('withinAppCutCount'),
     listCount: pick<HTMLElement>('listCount'),
     listHeading: pick<HTMLElement>('listHeading'),
+    projectFilterRow: pick<HTMLElement>('projectFilterRow'),
+    projectFilter: pick<HTMLSelectElement>('projectFilter'),
     statsHeading: pick<HTMLElement>('statsHeading'),
     listScroll: pick<HTMLElement>('listScroll'),
     spacer: pick<HTMLElement>('listSpacer'),
@@ -914,6 +920,13 @@ function buildRow(
   const titleCell = node('span', 'shot__title')
   const project = scene.kind === 'shot' ? matchProject(scene, state.settings.projects) : null
   if (project) titleCell.append(node('span', 'shot__project', project))
+  // AI 分类的项目（优先级高于规则匹配）
+  if (scene.projectId && state.projects) {
+    const aiProject = state.projects.find(p => p.id === scene.projectId)
+    if (aiProject) {
+      titleCell.append(node('span', 'shot__project shot__project--ai', `🤖 ${aiProject.name}`))
+    }
+  }
   titleCell.append(node('span', 'shot__title-text', title))
   const extra = scene.mark === 'extra'
   if (extra) {
@@ -971,7 +984,9 @@ async function markScene(scene: Scene, mark: SceneMark): Promise<void> {
 
 /** 列表当前展示的数据：检索结果或当天胶片*/
 function visibleScenes(): readonly Scene[] {
-  return state.search === null ? state.day.scenes : state.search.hits.map((hit) => hit.scene)
+  const scenes = state.search === null ? state.day.scenes : state.search.hits.map((hit) => hit.scene)
+  if (state.selectedProjectId === null) return scenes
+  return scenes.filter(scene => scene.projectId === state.selectedProjectId)
 }
 
 /** 命中理由一行：`命中 edl · 日期 11-19`；只有其中一项时只写那一项。 */
@@ -1140,6 +1155,7 @@ function renderDay(): void {
   renderStats()
   renderHighlights()
   renderDiscoveries()
+  renderProjectFilter()
   renderList()
   highlight()
   updateTransport()
@@ -2616,8 +2632,30 @@ async function loadProjects(): Promise<void> {
   try {
     state.projects = await state.source.listProjects()
     renderProjectList()
+    renderProjectFilter()
   } catch (err) {
     setPanelStatus(`加载项目失败: ${err}`, 'error')
+  }
+}
+
+function renderProjectFilter(): void {
+  const hasAiProjects = state.day.scenes.some(s => s.projectId !== undefined && s.projectId !== null)
+  ui.projectFilterRow.hidden = !hasAiProjects || state.projects.length === 0
+  if (!hasAiProjects) return
+  
+  const select = ui.projectFilter
+  select.innerHTML = '<option value="">所有项目</option>'
+  
+  // 只显示当前天有镜头的项目
+  const projectIds = new Set(state.day.scenes.map(s => s.projectId).filter(id => id !== null && id !== undefined))
+  for (const project of state.projects) {
+    if (projectIds.has(project.id)) {
+      const option = document.createElement('option')
+      option.value = String(project.id)
+      option.textContent = project.name
+      if (state.selectedProjectId === project.id) option.selected = true
+      select.appendChild(option)
+    }
   }
 }
 
@@ -3187,6 +3225,13 @@ function applyWindowMaximized(maximized: boolean): void {
 
 function bindEvents(): void {
   ui.search.addEventListener('input', scheduleSearch)
+  ui.projectFilter.addEventListener('change', () => {
+    const value = ui.projectFilter.value
+    state.selectedProjectId = value === '' ? null : Number(value)
+    listSignature = ''
+    windowSignature = ''
+    renderList()
+  })
   // 上一集：整行可点（键盘同样可用），切到那天并选中那个镜头
   ui.episode.addEventListener('click', () => {
     if (episodeRef !== null) void gotoEpisode(episodeRef)
@@ -3525,6 +3570,7 @@ export async function boot(): Promise<void> {
     settings: { ...DEFAULT_SETTINGS, redactTerms: [], projects: [] },
     settingsReady: false,
     projects: [],
+    selectedProjectId: null,
     panelOpen: false,
     browsingHistory: false,
     datesRefreshedFor: null,

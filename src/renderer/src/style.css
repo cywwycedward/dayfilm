@@ -1374,6 +1374,11 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   white-space: nowrap;
 }
 
+.shot__project--ai {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .shot__dur {
   font: 400 10px/1 var(--font-mono);
   font-variant-numeric: tabular-nums;
