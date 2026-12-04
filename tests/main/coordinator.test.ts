@@ -94,7 +94,8 @@ describe('CaptureCoordinator', () => {
       getProjects: () => [
         { id: 1, name: 'Test Project', description: 'Test' }
       ],
-      classificationEnabled: false // 默认关闭分类
+      classificationEnabled: false, // 默认关闭分类
+      summaryWindowMs: 15 * 60_000
     })
   })
 
@@ -187,7 +188,8 @@ describe('CaptureCoordinator', () => {
       getProjects: () => [
         { id: 1, name: 'Test Project', description: 'Test' }
       ],
-      classificationEnabled: true
+      classificationEnabled: true,
+      summaryWindowMs: 15 * 60_000
     })
 
     const sample: Sample = {
@@ -225,7 +227,8 @@ describe('CaptureCoordinator', () => {
       getProjects: () => [
         { id: 1, name: 'Test Project', description: 'Test' }
       ],
-      classificationEnabled: true
+      classificationEnabled: true,
+      summaryWindowMs: 15 * 60_000
     })
 
     const sample: Sample = {
@@ -280,7 +283,8 @@ describe('CaptureCoordinator', () => {
         { id: 1, name: 'Test Project', description: 'Test' },
         { id: 2, name: 'Other', description: 'Other' }
       ],
-      classificationEnabled: true
+      classificationEnabled: true,
+      summaryWindowMs: 15 * 60_000
     })
 
     // 项目 1 的连续段（>1 分钟），然后切到 Explorer（不属于任何项目）
@@ -302,7 +306,8 @@ describe('CaptureCoordinator', () => {
       getProjects: () => [
         { id: 1, name: 'Test Project', description: 'Test' }
       ],
-      classificationEnabled: true
+      classificationEnabled: true,
+      summaryWindowMs: 15 * 60_000
     })
 
     await coordinator.handleSample('2026-11-30', { t: 100_000, exe: 'Code', title: 'a.ts', idleMs: 0 })

@@ -44,6 +44,8 @@ export interface LocalAiSettings {
   model: string
   /** 单次请求超时（毫秒），夹到 5s–120s */
   timeoutMs: number
+  /** 摘要回看窗口（分钟）：10 / 15 / 20 */
+  summaryWindowMin: number
 }
 
 /** 放映音效：模式与音量。 */
@@ -89,7 +91,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoExtraUnderSec: 0,
   sound: { mode: 'projector', volume: 0.35 },
   ai: { enabled: false, baseUrl: '', model: '', apiKey: '' },
-  localAi: { enabled: false, baseUrl: 'http://127.0.0.1:11434/v1', model: '', timeoutMs: 30_000 },
+  localAi: { enabled: false, baseUrl: 'http://127.0.0.1:11434/v1', model: '', timeoutMs: 30_000, summaryWindowMin: 15 },
   sampleIntervalSec: 5
 }
 
@@ -105,6 +107,13 @@ export const SAMPLE_INTERVAL_OPTIONS: readonly { value: number; label: string }[
   { value: 2, label: '2 秒' },
   { value: 5, label: '5 秒' },
   { value: 10, label: '10 秒' }
+] as const
+
+/** 摘要回看窗口：项目切换时为旧项目取最近这么久的截图与标题。 */
+export const SUMMARY_WINDOW_OPTIONS: readonly { value: number; label: string }[] = [
+  { value: 10, label: '10 分钟' },
+  { value: 15, label: '15 分钟' },
+  { value: 20, label: '20 分钟' }
 ] as const
 
 export const RETENTION_OPTIONS: readonly { value: number; label: string }[] = [

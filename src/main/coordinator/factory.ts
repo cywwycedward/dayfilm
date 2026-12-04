@@ -42,6 +42,7 @@ export function createCoordinator(options: CoordinatorFactoryOptions): CaptureCo
         name: project.name,
         description: project.description
       })),
-    classificationEnabled: true
+    classificationEnabled: true,
+    summaryWindowMs: local.summaryWindowMin * 60_000
   })
 }

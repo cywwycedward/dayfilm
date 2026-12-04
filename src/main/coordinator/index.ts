@@ -19,6 +19,8 @@ export interface CaptureCoordinatorConfig {
   store: SqliteStore
   getProjects: () => Project[]  // 获取当前项目列表
   classificationEnabled: boolean
+  /** 摘要回看窗口（毫秒），来自设置 localAi.summaryWindowMin */
+  summaryWindowMs: number
 }
 
 interface PendingSample {
@@ -35,8 +37,7 @@ interface ProjectSegment {
   startedAt: number
 }
 
-/** 摘要回看窗口与样本上限（MVP 固定值，未做成设置项）。 */
-const SUMMARY_WINDOW_MS = 15 * 60_000
+/** 摘要截图与标题样本上限（MVP 固定值，回看窗口可配置）。 */
 const SUMMARY_MAX_SHOTS = 20
 /** 段短于 1 分钟不值得总结。 */
 const SUMMARY_MIN_SEGMENT_MS = 60_000
@@ -217,11 +218,11 @@ export class CaptureCoordinator {
     this.segmentByDay.set(day, { projectId, startedAt: sampleT })
   }
 
-  /** 为刚结束的项目段生成摘要：取最近 SUMMARY_WINDOW_MS 的截图与标题，写入 summaries 表。 */
+  /** 为刚结束的项目段生成摘要：取最近 summaryWindowMs 的截图与标题，写入 summaries 表。 */
   private async summarizeProject(day: string, segment: ProjectSegment, switchT: number): Promise<void> {
     if (!this.config.aiService) return
     if (switchT - segment.startedAt < SUMMARY_MIN_SEGMENT_MS) return
-    const from = Math.max(segment.startedAt, switchT - SUMMARY_WINDOW_MS)
+    const from = Math.max(segment.startedAt, switchT - this.config.summaryWindowMs)
     const daySamples = this.config.store.readDaySamples(day)
     const windowSamples = daySamples.filter((sample) => sample.t >= from && sample.t <= switchT)
     if (windowSamples.length === 0) return

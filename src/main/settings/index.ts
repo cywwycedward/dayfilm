@@ -5,6 +5,7 @@ import {
   DEFAULT_SETTINGS,
   RETENTION_OPTIONS,
   SAMPLE_INTERVAL_OPTIONS,
+  SUMMARY_WINDOW_OPTIONS,
   type AiSettings,
   type HudSettings,
   type LocalAiSettings,
@@ -19,6 +20,8 @@ const RETENTION_VALUES: readonly number[] = RETENTION_OPTIONS.map((option) => op
 const AUTO_EXTRA_VALUES: readonly number[] = AUTO_EXTRA_OPTIONS.map((option) => option.value)
 /** 采样/截图周期只接受这几个值。 */
 const SAMPLE_INTERVAL_VALUES: readonly number[] = SAMPLE_INTERVAL_OPTIONS.map((option) => option.value)
+/** 摘要回看窗口只接受这几个值（分钟）。 */
+const SUMMARY_WINDOW_VALUES: readonly number[] = SUMMARY_WINDOW_OPTIONS.map((option) => option.value)
 /** 本地 AI 请求超时上下界（毫秒）。 */
 const MIN_AI_TIMEOUT_MS = 5_000
 const MAX_AI_TIMEOUT_MS = 120_000
@@ -185,7 +188,11 @@ function normalizeLocalAi(value: unknown, base: LocalAiSettings): LocalAiSetting
     enabled: normalizeBool(record.enabled, base.enabled),
     baseUrl,
     model: normalizeLine(record.model, MAX_MODEL, base.model),
-    timeoutMs: timeout
+    timeoutMs: timeout,
+    summaryWindowMin:
+      typeof record.summaryWindowMin === 'number' && SUMMARY_WINDOW_VALUES.includes(record.summaryWindowMin)
+        ? record.summaryWindowMin
+        : base.summaryWindowMin
   }
 }
 

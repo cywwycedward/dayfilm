@@ -367,7 +367,8 @@ describe('localAi 归一（v5）', () => {
       enabled: false,
       baseUrl: 'http://127.0.0.1:11434/v1',
       model: '',
-      timeoutMs: 30_000
+      timeoutMs: 30_000,
+      summaryWindowMin: 15
     })
   })
 
@@ -400,6 +401,17 @@ describe('localAi 归一（v5）', () => {
     expect(normalizeSettings({ localAi: { model: ' qwen2.5vl ' } }).localAi.model).toBe('qwen2.5vl')
     expect(normalizeSettings({ localAi: { enabled: 'yes' } }).localAi.enabled).toBe(true)
     expect(normalizeSettings({ localAi: 'off' }).localAi).toEqual(DEFAULT_SETTINGS.localAi)
+  })
+
+  it('summaryWindowMin 只接受 10 / 15 / 20，默认 15', () => {
+    for (const value of [10, 15, 20]) {
+      expect(normalizeSettings({ localAi: { summaryWindowMin: value } }).localAi.summaryWindowMin).toBe(value)
+    }
+    for (const value of [5, 30, '15', null, Number.NaN]) {
+      expect(normalizeSettings({ localAi: { summaryWindowMin: value } }).localAi.summaryWindowMin, String(value)).toBe(
+        DEFAULT_SETTINGS.localAi.summaryWindowMin
+      )
+    }
   })
 })
 

@@ -458,7 +458,8 @@ function applySettings(patch: unknown): Settings {
     localNext.enabled !== localBefore.enabled ||
     localNext.baseUrl !== localBefore.baseUrl ||
     localNext.model !== localBefore.model ||
-    localNext.timeoutMs !== localBefore.timeoutMs
+    localNext.timeoutMs !== localBefore.timeoutMs ||
+    localNext.summaryWindowMin !== localBefore.summaryWindowMin
   ) {
     buildCoordinator()
   }

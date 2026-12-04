@@ -387,12 +387,15 @@
                   <input class="kv__input" id="localAiBaseUrl" type="text" placeholder="http://127.0.0.1:11434/v1" autocomplete="off" spellcheck="false" />
                   <label class="kv__label" for="localAiModel">模型（需支持视觉，如 qwen2.5vl）</label>
                   <input class="kv__input" id="localAiModel" type="text" placeholder="qwen2.5vl:7b" autocomplete="off" spellcheck="false" />
+                  <span class="kv__label">摘要回看窗口</span>
+                  <div class="fieldset__select" id="localAiWindow"></div>
                 </div>
                 <div class="row-actions">
                   <button class="btn btn--primary" id="localAiSave" type="button">保存</button>
                   <button class="btn btn--outline" id="localAiProbe" type="button">测试连接</button>
                 </div>
                 <p class="note-line" id="localAiStatus" role="status"></p>
+                <p class="note-line" id="localAiStats" role="status">今日 AI 统计：—</p>
 
                 <h3 style="margin-top: 24px">故事线模型通道</h3>
                 <label class="switch"><input type="checkbox" id="aiEnabled" /><span>启用</span></label>

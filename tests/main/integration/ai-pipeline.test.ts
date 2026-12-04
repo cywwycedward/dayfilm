@@ -136,7 +136,7 @@ describe('AI Pipeline Integration', () => {
     // 与 main/index.ts 同一工厂接线的真实组件链（只有原生模块与 Ollama 是 mock）
     const coordinator = createCoordinator({
       userData: tempDir,
-      localAi: { enabled: true, baseUrl: 'http://127.0.0.1:11434/v1', model: 'mock', timeoutMs: 30_000 },
+      localAi: { enabled: true, baseUrl: 'http://127.0.0.1:11434/v1', model: 'mock', timeoutMs: 30_000, summaryWindowMin: 15 },
       store
     })
     expect(coordinator).not.toBeNull()

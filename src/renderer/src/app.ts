@@ -15,6 +15,7 @@ import {
   DEFAULT_SETTINGS,
   RETENTION_OPTIONS,
   SAMPLE_INTERVAL_OPTIONS,
+  SUMMARY_WINDOW_OPTIONS,
   type Settings
 } from '../../shared/settings'
 import { createSource, type DayfilmSource } from './data'
@@ -353,6 +354,8 @@ interface Ui {
   localAiSave: HTMLButtonElement
   localAiProbe: HTMLButtonElement
   localAiStatus: HTMLElement
+  localAiWindow: HTMLElement
+  localAiStats: HTMLElement
   shotStats: HTMLElement
   clearShots: HTMLButtonElement
 }
@@ -381,6 +384,7 @@ let dateSelect: SelectHandle | null = null
 let retentionSelect: SelectHandle | null = null
 let intervalSelect: SelectHandle | null = null
 let autoExtraSelect: SelectHandle | null = null
+let summaryWindowSelect: SelectHandle | null = null
 let windowMaximized = false
 
 /** 主进程并行改无边框窗口；未就绪时全部可选调用。 */
@@ -614,6 +618,8 @@ function collect(root: HTMLElement): Ui {
     localAiSave: pick<HTMLButtonElement>('localAiSave'),
     localAiProbe: pick<HTMLButtonElement>('localAiProbe'),
     localAiStatus: pick<HTMLElement>('localAiStatus'),
+    localAiWindow: pick<HTMLElement>('localAiWindow'),
+    localAiStats: pick<HTMLElement>('localAiStats'),
     shotStats: pick<HTMLElement>('shotStats'),
     clearShots: pick<HTMLButtonElement>('clearShots')
   }
@@ -1817,6 +1823,7 @@ function renderSettings(): void {
   retentionSelect?.setValue(String(settings.retentionDays))
   intervalSelect?.setValue(String(settings.sampleIntervalSec))
   autoExtraSelect?.setValue(String(settings.autoExtraUnderSec))
+  summaryWindowSelect?.setValue(String(settings.localAi.summaryWindowMin))
   const mode = settings.sound?.mode ?? 'projector'
   ui.soundModeProjector.classList.toggle('is-active', mode === 'projector')
   ui.soundModeProjector.setAttribute('aria-pressed', String(mode === 'projector'))
@@ -3763,6 +3770,15 @@ export async function boot(): Promise<void> {
     }
   })
   ui.autoExtra.replaceChildren(autoExtraSelect.element)
+  summaryWindowSelect = createSelect({
+    label: '摘要回看窗口',
+    options: SUMMARY_WINDOW_OPTIONS.map((option) => ({ value: String(option.value), label: option.label })),
+    value: String(state.settings.localAi.summaryWindowMin),
+    onChange: (value) => {
+      void applySettings({ localAi: { ...state.settings.localAi, summaryWindowMin: Number(value) } })
+    }
+  })
+  ui.localAiWindow.replaceChildren(summaryWindowSelect.element)
   // 最大化状态由主进程推送；桥接缺席时忽略
   windowBridge?.onMaximizeChange?.((maximized) => applyWindowMaximized(maximized))
   renderDates()
