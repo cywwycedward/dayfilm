@@ -1374,9 +1374,28 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   white-space: nowrap;
 }
 
-.shot__project--ai {
-  border-color: var(--accent);
-  color: var(--accent);
+.shot__project-cell {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shot__project-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--hairline-strong);
+}
+
+.shot__project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .shot__summary {
@@ -3813,10 +3832,10 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   scroll-snap-type: y mandatory;
 }
 
-/* 表头与行共用一套列宽（52 | 1fr | 62 | 64） */
+/* 表头与行共用一套列宽（52 | 1fr | 90 | 62 | 64） */
 .recent__cols {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) 62px 64px;
+  grid-template-columns: 52px minmax(0, 1fr) 90px 62px 64px;
   gap: var(--s2);
   padding: 0 0 var(--s1);
   border-bottom: 1px solid var(--hairline);
@@ -3847,7 +3866,7 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
 
 .recent .shot {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) 62px 64px;
+  grid-template-columns: 52px minmax(0, 1fr) 90px 62px 64px;
   gap: var(--s2);
   align-items: center;
   width: 100%;
@@ -3907,6 +3926,11 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   flex: none;
   color: var(--amber);
   font-size: 10px;
+}
+
+.recent .shot__project-cell {
+  font: 400 10px/1.4 var(--font-mono);
+  color: rgba(236, 231, 220, 0.62);
 }
 
 .recent .shot__dur {

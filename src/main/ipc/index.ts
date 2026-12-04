@@ -106,7 +106,7 @@ export interface IpcDeps {
   aiProbe(): Promise<{ ok: boolean; detail: string }>
   setHud(visible: unknown): { visible: boolean }
   quit(): void
-  listProjects(): Array<{ id: number; name: string; description: string }>
+  listProjects(): Array<{ id: number; name: string; description: string; color: string }>
   createProject(name: unknown, description: unknown): number
   updateProject(id: unknown, name: unknown, description: unknown): void
   deleteProject(id: unknown): void

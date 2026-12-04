@@ -7,6 +7,7 @@ export interface Project {
   id: number
   name: string
   description: string
+  color: string
 }
 
 /** IPC 通道名。主进程与 preload 共用，避免字符串漂移。 */

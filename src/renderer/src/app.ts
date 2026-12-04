@@ -80,6 +80,7 @@ import {
 } from './paint-still'
 import { shotOrdinals } from './lib/still-frame'
 import { hashString } from './lib/hash'
+import { aiProjectIds, settleProjectFilter } from './lib/project-filter'
 import { pickNarration, type Narration } from './lib/narration'
 import { TITLE_CARD_MS, shouldPlayTitleCard } from './lib/title-card'
 import { projectionFrameParams } from './lib/projection-frame'
@@ -920,11 +921,14 @@ function buildRow(
   const titleCell = node('span', 'shot__title')
   const project = scene.kind === 'shot' ? matchProject(scene, state.settings.projects) : null
   if (project) titleCell.append(node('span', 'shot__project', project))
-  // AI 分类的项目（优先级高于规则匹配）
-  if (scene.projectId && state.projects) {
-    const aiProject = state.projects.find(p => p.id === scene.projectId)
+  // AI 分类的项目：独立“项目”列，颜色点取项目色
+  const projectCell = node('span', 'shot__project-cell')
+  if (scene.projectId != null && state.projects) {
+    const aiProject = state.projects.find((p) => p.id === scene.projectId)
     if (aiProject) {
-      titleCell.append(node('span', 'shot__project shot__project--ai', `🤖 ${aiProject.name}`))
+      const dot = node('span', 'shot__project-dot')
+      dot.style.background = aiProject.color
+      projectCell.append(dot, node('span', 'shot__project-name', aiProject.name))
     }
   }
   // AI 生成的摘要
@@ -943,6 +947,7 @@ function buildRow(
   button.append(
     node('span', 'shot__clock', `${stamp}${fmtClock(scene.start)}`),
     titleCell,
+    projectCell,
     node('span', 'shot__exe', scene.kind === 'intermission' ? '中场休息' : scene.exe),
     node('span', 'shot__dur', fmtDuration(scene.seconds))
   )
@@ -997,6 +1002,8 @@ function visibleScenes(): readonly Scene[] {
 
 function renderList(): void {
   const outcome = state.search
+  // 筛选下拉跟随可见镜头（检索命中或当天）重建，避免残留失效选中项
+  renderProjectFilter()
   ui.listHeading.textContent = outcome === null ? '最近镜头' : '搜索结果'
   const scenes = visibleScenes()
   const shots = scenes.filter((scene) => scene.kind === 'shot').length
@@ -1159,7 +1166,6 @@ function renderDay(): void {
   renderStats()
   renderHighlights()
   renderDiscoveries()
-  renderProjectFilter()
   renderList()
   highlight()
   updateTransport()
@@ -2636,30 +2642,33 @@ async function loadProjects(): Promise<void> {
   try {
     state.projects = await state.source.listProjects()
     renderProjectList()
-    renderProjectFilter()
+    listSignature = ''
+    windowSignature = ''
+    renderList()
   } catch (err) {
     setPanelStatus(`加载项目失败: ${err}`, 'error')
   }
 }
 
 function renderProjectFilter(): void {
-  const hasAiProjects = state.day.scenes.some(s => s.projectId !== undefined && s.projectId !== null)
-  ui.projectFilterRow.hidden = !hasAiProjects || state.projects.length === 0
-  if (!hasAiProjects) return
-  
+  // 检索模式下基于命中结果，否则基于当天镜头
+  const projectIds = aiProjectIds(visibleScenes())
+  ui.projectFilterRow.hidden = projectIds.size === 0 || state.projects.length === 0
+  // 选中项目已不在可见镜头中：回落为“所有项目”，避免列表被滤空
+  state.selectedProjectId = settleProjectFilter(state.selectedProjectId, projectIds)
+  if (projectIds.size === 0) return
+
   const select = ui.projectFilter
   select.innerHTML = '<option value="">所有项目</option>'
-  
-  // 只显示当前天有镜头的项目
-  const projectIds = new Set(state.day.scenes.map(s => s.projectId).filter(id => id !== null && id !== undefined))
+
+  // 只显示当前可见镜头里出现过的项目
   for (const project of state.projects) {
-    if (projectIds.has(project.id)) {
-      const option = document.createElement('option')
-      option.value = String(project.id)
-      option.textContent = project.name
-      if (state.selectedProjectId === project.id) option.selected = true
-      select.appendChild(option)
-    }
+    if (!projectIds.has(project.id)) continue
+    const option = document.createElement('option')
+    option.value = String(project.id)
+    option.textContent = project.name
+    if (state.selectedProjectId === project.id) option.selected = true
+    select.appendChild(option)
   }
 }
 
