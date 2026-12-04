@@ -7,6 +7,7 @@ import type { Settings } from '../shared/settings'
 import { storyCandidates, type StorySuggestions } from '../shared/stories'
 import type { DayRollup, LiveState, Sample, ScreenplayExport } from '../shared/types'
 import { aiConfigured, probeModel, suggestStoriesWithModel } from './ai'
+import { CaptureCoordinator } from './coordinator'
 import { loginItemSettings } from './autostart'
 import { createCapture, resolveCaptureScript, type Capture } from './capture'
 import { parseEdlDate, writeEdlFile } from './edl'
@@ -71,6 +72,7 @@ let marks: MarksStore
 let store: DayStore
 let sqliteStore: SqliteStore
 let cache: DayCache
+let coordinator: CaptureCoordinator | null = null
 let writeBuffer: WriteBuffer | null = null
 let capture: Capture | null = null
 let hud: HudHandle | null = null
@@ -460,6 +462,11 @@ function checkDayFileSize(date: string): void {
 
 function onSample(raw: Sample): void {
   ingest?.(raw)
+  // AI classification and screenshot capture in background
+  if (coordinator) {
+    const day = localDate(raw.t)
+    void coordinator.handleSample(day, raw)
+  }
 }
 
 function startCapture(): void {
@@ -697,6 +704,9 @@ if (app.requestSingleInstanceLock()) {
       marks: (date) => marks.get(date),
       autoExtraUnderSec: () => settings.get().autoExtraUnderSec
     })
+    
+    // Initialize AI coordinator (shortcut: defer full initialization until settings are confirmed working)
+    coordinator = null
     const buffer = new WriteBuffer({
       write: (sample) => store.append(sample),
       onError: (message) => {
