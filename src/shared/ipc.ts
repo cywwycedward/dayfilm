@@ -88,8 +88,8 @@ export interface DayfilmApi {
   updateProject(id: number, name: string, description: string): Promise<void>
   /** 删除项目。 */
   deleteProject(id: number): Promise<void>
-  /** 本地项目 AI 的“测试连接”：用提交的配置校验 loopback、连通与模型名（不写设置）。 */
-  localAiProbe(config: { baseUrl: string; model: string; timeoutMs: number }): Promise<{ ok: boolean; detail: string }>
+  /** 本地项目 AI 的"测试连接"：用提交的配置校验 loopback、连通与模型名（不写设置）。 */
+  localAiProbe(config: { baseUrl: string; classifyModel: string; summaryModel: string; timeoutMs: number }): Promise<{ ok: boolean; detail: string }>
   /** 截图目录占用：文件数与总字节数。 */
   screenshotStats(): Promise<{ files: number; bytes: number }>
   /** 删除全部截图（文件与数据库记录），返回删除的文件数与字节数。 */

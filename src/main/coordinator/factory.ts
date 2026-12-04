@@ -1,10 +1,11 @@
 /**
  * 采集协调器工厂：main 进程与集成测试共用同一套接线逻辑。
  * 本地项目 AI 启用且配置齐全时返回协调器；否则返回 null（不截图、不调用模型）。
- * 非 loopback 或其它配置错误由 AiService 构造时抛出，调用方捕获后停用。
+ * v5.1: 使用 DecisionClient（分类）+ SummaryClient（摘要）双客户端架构。
  */
 import type { LocalAiSettings } from '../../shared/settings'
-import { AiService } from '../ai-service'
+import { DecisionClient } from '../decision-client'
+import { SummaryClient } from '../summary-client'
 import { ScreenshotService } from '../screenshot'
 import type { SqliteStore } from '../store/sqlite'
 import { CaptureCoordinator } from './index'
@@ -18,13 +19,23 @@ export interface CoordinatorFactoryOptions {
 
 export function createCoordinator(options: CoordinatorFactoryOptions): CaptureCoordinator | null {
   const local = options.localAi
-  if (!local.enabled || !local.baseUrl || !local.model) return null
-  const aiService = new AiService({
+  if (!local.enabled || !local.baseUrl || !local.classifyModel || !local.summaryModel) return null
+  
+  const decisionClient = new DecisionClient({
     baseUrl: local.baseUrl,
-    model: local.model,
+    model: local.classifyModel,
     timeout: local.timeoutMs,
-    screenshotBaseDir: options.userData
+    keepAliveSec: local.keepAliveSec
   })
+  
+  const summaryClient = new SummaryClient({
+    baseUrl: local.baseUrl,
+    model: local.summaryModel,
+    timeout: local.timeoutMs,
+    screenshotBaseDir: options.userData,
+    keepAliveSec: local.keepAliveSec
+  })
+  
   const screenshotService = new ScreenshotService({
     baseDir: options.userData,
     quality: 90,
@@ -32,9 +43,11 @@ export function createCoordinator(options: CoordinatorFactoryOptions): CaptureCo
     idleThresholdMs: 60_000,
     allowFullScreen: false
   })
+  
   return new CaptureCoordinator({
     screenshotService,
-    aiService,
+    decisionClient,
+    summaryClient,
     store: options.store,
     getProjects: () =>
       options.store.listProjects().map((project) => ({

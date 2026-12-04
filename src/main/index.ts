@@ -8,7 +8,8 @@ import type { Settings } from '../shared/settings'
 import { storyCandidates, type StorySuggestions } from '../shared/stories'
 import type { AiOpStats, DayRollup, LiveState, Sample, ScreenplayExport } from '../shared/types'
 import { aiConfigured, probeModel, suggestStoriesWithModel } from './ai'
-import { AiService } from './ai-service'
+import { DecisionClient } from './decision-client'
+import { SummaryClient } from './summary-client'
 import { CaptureCoordinator } from './coordinator'
 import { createCoordinator } from './coordinator/factory'
 import { migrateProjectRules } from './migrations/project-rules'
@@ -458,9 +459,11 @@ function applySettings(patch: unknown): Settings {
   if (
     localNext.enabled !== localBefore.enabled ||
     localNext.baseUrl !== localBefore.baseUrl ||
-    localNext.model !== localBefore.model ||
+    localNext.classifyModel !== localBefore.classifyModel ||
+    localNext.summaryModel !== localBefore.summaryModel ||
     localNext.timeoutMs !== localBefore.timeoutMs ||
-    localNext.summaryWindowMin !== localBefore.summaryWindowMin
+    localNext.summaryWindowMin !== localBefore.summaryWindowMin ||
+    localNext.keepAliveSec !== localBefore.keepAliveSec
   ) {
     buildCoordinator()
   }
@@ -527,36 +530,48 @@ function buildCoordinator(): void {
   }
 }
 
-/** 本地项目 AI 的“测试连接”：用提交的配置（不落盘）校验 loopback、连通与模型名。 */
+/** 本地项目 AI 的"测试连接"：用提交的配置（不落盘）校验 loopback、连通与模型名。 */
 async function probeLocalAi(config: unknown): Promise<{ ok: boolean; detail: string }> {
   if (typeof config !== 'object' || config === null || Array.isArray(config)) {
     return { ok: false, detail: '配置不合法' }
   }
   const record = config as Record<string, unknown>
   const baseUrl = typeof record.baseUrl === 'string' ? record.baseUrl.trim() : ''
-  const model = typeof record.model === 'string' ? record.model.trim() : ''
+  const classifyModel = typeof record.classifyModel === 'string' ? record.classifyModel.trim() : ''
+  const summaryModel = typeof record.summaryModel === 'string' ? record.summaryModel.trim() : ''
   const timeoutMs =
     typeof record.timeoutMs === 'number' && Number.isFinite(record.timeoutMs) ? Math.round(record.timeoutMs) : 30_000
-  if (!baseUrl || !model) return { ok: false, detail: '请先填写 Ollama 地址与模型名' }
+  if (!baseUrl || !classifyModel || !summaryModel) {
+    return { ok: false, detail: '请先填写 Ollama 地址与两个模型名' }
+  }
   try {
-    // 非 loopback 会在这里被拒绝（AiService 构造即校验）
-    const service = new AiService({
+    const decisionClient = new DecisionClient({
       baseUrl,
-      model,
+      model: classifyModel,
       timeout: Math.min(120_000, Math.max(5_000, timeoutMs)),
-      screenshotBaseDir: app.getPath('userData')
+      keepAliveSec: 0
     })
-    const models = await service.listModels()
-    if (models === null) {
-      return { ok: false, detail: `无法连接 ${baseUrl}（只支持本机地址），请确认 Ollama 已启动` }
+    const summaryClient = new SummaryClient({
+      baseUrl,
+      model: summaryModel,
+      timeout: Math.min(120_000, Math.max(5_000, timeoutMs)),
+      screenshotBaseDir: app.getPath('userData'),
+      keepAliveSec: 0
+    })
+    
+    // 测试分类模型连接
+    const classifyOk = await decisionClient.healthCheck()
+    if (!classifyOk) {
+      return { ok: false, detail: `分类模型 "${classifyModel}" 连接失败，请确认 Ollama 已启动且模型已安装` }
     }
-    if (!models.includes(model)) {
-      return {
-        ok: false,
-        detail: `已连接，但模型 “${model}” 未安装（ollama pull ${model}）。现有：${models.join('、') || '无'}`
-      }
+    
+    // 测试摘要模型连接
+    const summaryOk = await summaryClient.healthCheck()
+    if (!summaryOk) {
+      return { ok: false, detail: `摘要模型 "${summaryModel}" 连接失败，请确认模型已安装` }
     }
-    return { ok: true, detail: `连接正常，模型 ${model} 可用（共 ${models.length} 个模型）` }
+    
+    return { ok: true, detail: `连接正常，分类模型 ${classifyModel}、摘要模型 ${summaryModel} 可用` }
   } catch (error) {
     return { ok: false, detail: `配置不可用：${error instanceof Error ? error.message : String(error)}` }
   }

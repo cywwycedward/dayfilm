@@ -34,18 +34,23 @@ export interface AiSettings {
 /**
  * 本地项目 AI（Ollama 分类与摘要）。只允许 loopback 地址，白名单在
  * `src/main/settings` 里执行（不止 AiService）。
+ * v5.1: 分类（Decision）与摘要（Vision Chat）拆分为两个模型、两套接口。
  */
 export interface LocalAiSettings {
   /** 启用后采集协调器才会接线并发出请求 */
   enabled: boolean
   /** 只接受 loopback（localhost / 127.0.0.1 / [::1]）的 http(s) 地址；空串表示未配置 */
   baseUrl: string
-  /** Ollama 模型名（分类与摘要共用），例如 qwen2.5vl:7b；空串表示未配置 */
-  model: string
+  /** 分类模型（Decision/System One），例如 d1-omni:600m；空串表示未配置 */
+  classifyModel: string
+  /** 摘要模型（Vision Chat），例如 qwen3-vl:2b；空串表示未配置 */
+  summaryModel: string
   /** 单次请求超时（毫秒），夹到 5s–120s */
   timeoutMs: number
   /** 摘要回看窗口（分钟）：10 / 15 / 20 */
   summaryWindowMin: number
+  /** keep_alive 时长（秒），-1 表示常驻；0 表示用完立即卸载 */
+  keepAliveSec: number
 }
 
 /** 放映音效：模式与音量。 */
@@ -91,7 +96,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoExtraUnderSec: 0,
   sound: { mode: 'projector', volume: 0.35 },
   ai: { enabled: false, baseUrl: '', model: '', apiKey: '' },
-  localAi: { enabled: false, baseUrl: 'http://127.0.0.1:11434/v1', model: '', timeoutMs: 30_000, summaryWindowMin: 15 },
+  localAi: { enabled: false, baseUrl: 'http://127.0.0.1:11434/v1', classifyModel: '', summaryModel: '', timeoutMs: 30_000, summaryWindowMin: 15, keepAliveSec: -1 },
   sampleIntervalSec: 5
 }
 

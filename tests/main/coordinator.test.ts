@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CaptureCoordinator } from '../../src/main/coordinator'
 import { ScreenshotService } from '../../src/main/screenshot'
-import { AiService } from '../../src/main/ai-service'
+import { DecisionClient } from '../../src/main/decision-client'
+import { SummaryClient } from '../../src/main/summary-client'
 import { SqliteStore } from '../../src/main/store/sqlite'
 import type { Sample } from '../../src/shared/types'
 
@@ -34,35 +35,12 @@ vi.mock('active-win', () => ({
   }))
 }))
 
-// Mock OpenAI
-vi.mock('openai', () => {
-  const MockOpenAI = vi.fn(function(this: any) {
-    this.models = {
-      list: vi.fn().mockResolvedValue({ data: [] })
-    }
-    this.chat = {
-      completions: {
-        create: vi.fn(async ({ messages }: { messages: unknown }) => {
-          // 按窗口事实分流：Explorer 归 0（不属于项目），其余归项目 1
-          const text = JSON.stringify(messages)
-          const content = /进程：Explorer/.test(text) ? '0' : '1'
-          return { choices: [{ message: { content } }] }
-        })
-      }
-    }
-    return this
-  })
-  
-  return {
-    default: MockOpenAI
-  }
-})
-
 describe('CaptureCoordinator', () => {
   let tempDir: string
   let store: SqliteStore
   let screenshotService: ScreenshotService
-  let aiService: AiService
+  let decisionClient: DecisionClient
+  let summaryClient: SummaryClient
   let coordinator: CaptureCoordinator
 
   beforeEach(() => {
@@ -79,17 +57,32 @@ describe('CaptureCoordinator', () => {
       idleThresholdMs: 60000,
       allowFullScreen: false
     })
-    
-    aiService = new AiService({
-      baseUrl: 'http://127.0.0.1:11434/v1',
-      model: 'test',
-      timeout: 30000,
-      screenshotBaseDir: tempDir
-    })
+
+    // Mock decision client
+    decisionClient = {
+      classify: vi.fn(async ({ exe }) => {
+        // Explorer 不属于项目，其余归项目 1
+        const projectId = exe === 'Explorer' ? null : 1
+        return { projectId, confidence: 0.9, latencyMs: 100 }
+      }),
+      healthCheck: vi.fn(async () => true)
+    } as any
+
+    // Mock summary client
+    summaryClient = {
+      summarize: vi.fn(async ({ projectName }) => ({
+        summary: `Working on ${projectName}`,
+        confidence: 0.8,
+        latencyMs: 200,
+        usedImages: false
+      })),
+      healthCheck: vi.fn(async () => true)
+    } as any
 
     coordinator = new CaptureCoordinator({
       screenshotService,
-      aiService,
+      decisionClient,
+      summaryClient,
       store,
       getProjects: () => [
         { id: 1, name: 'Test Project', description: 'Test' }
@@ -183,7 +176,8 @@ describe('CaptureCoordinator', () => {
   test('分类启用时推入队列', async () => {
     coordinator = new CaptureCoordinator({
       screenshotService,
-      aiService,
+      decisionClient,
+      summaryClient,
       store,
       getProjects: () => [
         { id: 1, name: 'Test Project', description: 'Test' }
@@ -222,7 +216,8 @@ describe('CaptureCoordinator', () => {
   test('停止协调器清空队列', async () => {
     coordinator = new CaptureCoordinator({
       screenshotService,
-      aiService,
+      decisionClient,
+      summaryClient,
       store,
       getProjects: () => [
         { id: 1, name: 'Test Project', description: 'Test' }
@@ -277,7 +272,8 @@ describe('CaptureCoordinator', () => {
     store.createProject('Other', 'Other')
     coordinator = new CaptureCoordinator({
       screenshotService,
-      aiService,
+      decisionClient,
+      summaryClient,
       store,
       getProjects: () => [
         { id: 1, name: 'Test Project', description: 'Test' },
@@ -306,7 +302,8 @@ describe('CaptureCoordinator', () => {
   test('段太短（<1 分钟）不生成摘要', async () => {
     coordinator = new CaptureCoordinator({
       screenshotService,
-      aiService,
+      decisionClient,
+      summaryClient,
       store,
       getProjects: () => [
         { id: 1, name: 'Test Project', description: 'Test' }

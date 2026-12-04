@@ -2965,11 +2965,12 @@ function renderLocalAiSettings(): void {
   const local = state.settings.localAi
   ui.localAiEnabled.checked = local.enabled
   if (document.activeElement !== ui.localAiBaseUrl) ui.localAiBaseUrl.value = local.baseUrl
-  if (document.activeElement !== ui.localAiModel) ui.localAiModel.value = local.model
-  const configured = local.baseUrl.trim().length > 0 && local.model.trim().length > 0
+  // TODO: Split model UI - temporarily show classifyModel
+  if (document.activeElement !== ui.localAiModel) ui.localAiModel.value = local.classifyModel
+  const configured = local.baseUrl.trim().length > 0 && local.classifyModel.trim().length > 0 && local.summaryModel.trim().length > 0
   ui.localAiProbe.disabled = !configured
   if (!local.enabled) ui.localAiStatus.textContent = '已关闭：不会截图也不会调用模型。'
-  else if (!configured) ui.localAiStatus.textContent = '填好本机 Ollama 地址与模型名后才会工作。'
+  else if (!configured) ui.localAiStatus.textContent = '填好本机 Ollama 地址与两个模型名后才会工作。'
   else ui.localAiStatus.textContent = ''
 }
 
@@ -2977,7 +2978,9 @@ async function saveLocalAi(): Promise<void> {
   const next = {
     enabled: ui.localAiEnabled.checked,
     baseUrl: ui.localAiBaseUrl.value.trim(),
-    model: ui.localAiModel.value.trim()
+    // TODO: Split model UI - temporarily save to classifyModel
+    classifyModel: ui.localAiModel.value.trim(),
+    summaryModel: ui.localAiModel.value.trim()
   }
   const saved = await applySettings({ localAi: { ...state.settings.localAi, ...next } })
   if (saved) renderLocalAiSettings()
@@ -2987,9 +2990,11 @@ async function probeLocalAiConnection(): Promise<void> {
   ui.localAiProbe.disabled = true
   ui.localAiStatus.textContent = '正在连接…'
   try {
+    // TODO: Split model UI - probe both models
     const result = await state.source.localAiProbe({
       baseUrl: ui.localAiBaseUrl.value.trim(),
-      model: ui.localAiModel.value.trim(),
+      classifyModel: ui.localAiModel.value.trim(),
+      summaryModel: ui.localAiModel.value.trim(),
       timeoutMs: state.settings.localAi.timeoutMs
     })
     ui.localAiStatus.textContent = result.ok ? result.detail : `连接失败：${result.detail}`

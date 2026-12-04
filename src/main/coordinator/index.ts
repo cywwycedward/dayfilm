@@ -6,16 +6,20 @@
  * - 触发截图（异步，不阻塞采样）
  * - 推送到分类队列
  * - 写入 SqliteStore
+ * 
+ * v5.1: 使用 DecisionClient（分类）+ SummaryClient（摘要）双客户端架构。
  */
 
 import type { Sample } from '../../shared/types'
 import type { ScreenshotService } from '../screenshot'
-import type { AiService, Project } from '../ai-service'
+import type { DecisionClient, Project } from '../decision-client'
+import type { SummaryClient } from '../summary-client'
 import type { SqliteStore } from '../store/sqlite'
 
 export interface CaptureCoordinatorConfig {
   screenshotService: ScreenshotService
-  aiService: AiService | null  // null = AI disabled
+  decisionClient: DecisionClient | null  // null = AI disabled
+  summaryClient: SummaryClient | null    // null = AI disabled
   store: SqliteStore
   getProjects: () => Project[]  // 获取当前项目列表
   classificationEnabled: boolean
@@ -74,7 +78,7 @@ export class CaptureCoordinator {
     })
 
     // 3. 如果启用分类，推入队列
-    if (this.config.classificationEnabled && this.config.aiService) {
+    if (this.config.classificationEnabled && this.config.decisionClient) {
       this.classificationQueue.push({
         day,
         sample,
@@ -166,7 +170,7 @@ export class CaptureCoordinator {
    * 分类单个采样
    */
   private async classifySample(pending: PendingSample): Promise<void> {
-    if (!this.config.aiService) {
+    if (!this.config.decisionClient) {
       return
     }
 
@@ -178,8 +182,7 @@ export class CaptureCoordinator {
         return
       }
 
-      const result = await this.config.aiService.classifySample({
-        screenshotPath: pending.screenshotPath,
+      const result = await this.config.decisionClient.classify({
         title: pending.sample.title,
         exe: pending.sample.exe,
         projects
@@ -229,7 +232,7 @@ export class CaptureCoordinator {
 
   /** 为刚结束的项目段生成摘要：取最近 summaryWindowMs 的截图与标题，写入 summaries 表。 */
   private async summarizeProject(day: string, segment: ProjectSegment, switchT: number): Promise<void> {
-    if (!this.config.aiService) return
+    if (!this.config.summaryClient) return
     if (switchT - segment.startedAt < SUMMARY_MIN_SEGMENT_MS) return
     const from = Math.max(segment.startedAt, switchT - this.config.summaryWindowMs)
     const daySamples = this.config.store.readDaySamples(day)
@@ -250,14 +253,12 @@ export class CaptureCoordinator {
     const project = this.config.getProjects().find((item) => item.id === segment.projectId)
     if (!project) return
 
-    const summary = await this.config.aiService.generateSummary({
+    const summary = await this.config.summaryClient.summarize({
       projectId: segment.projectId,
       projectName: project.name,
       projectDescription: project.description,
       screenshotPaths,
-      titles,
-      startTime: segment.startedAt,
-      endTime: switchT
+      titles
     })
 
     // 统计：模型路径成功，确定性降级算失败（reasoning 标记）
@@ -268,7 +269,7 @@ export class CaptureCoordinator {
       summary.reasoning ?? null
     )
 
-    // 降级摘要（“在 X 中工作了 N 分钟”）也落库：内容是确定性的，不虚构
+    // 降级摘要（"在 X 中工作了 N 分钟"）也落库：内容是确定性的，不虚构
     const model = summary.usedImages ? 'local-vision' : 'local-text'
     this.config.store.createSummary({
       projectId: segment.projectId,

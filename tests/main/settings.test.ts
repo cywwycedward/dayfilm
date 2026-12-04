@@ -397,8 +397,9 @@ describe('localAi 归一（v5）', () => {
     expect(normalizeSettings({ localAi: { timeoutMs: Number.NaN } }).localAi.timeoutMs).toBe(30_000)
   })
 
-  it('model 去控制字符、截断；enabled 用 Boolean()', () => {
-    expect(normalizeSettings({ localAi: { model: ' qwen2.5vl ' } }).localAi.model).toBe('qwen2.5vl')
+  it('classifyModel/summaryModel 去控制字符、截断；enabled 用 Boolean()', () => {
+    expect(normalizeSettings({ localAi: { classifyModel: ' d1-omni:600m ' } }).localAi.classifyModel).toBe('d1-omni:600m')
+    expect(normalizeSettings({ localAi: { summaryModel: ' qwen3-vl:2b ' } }).localAi.summaryModel).toBe('qwen3-vl:2b')
     expect(normalizeSettings({ localAi: { enabled: 'yes' } }).localAi.enabled).toBe(true)
     expect(normalizeSettings({ localAi: 'off' }).localAi).toEqual(DEFAULT_SETTINGS.localAi)
   })

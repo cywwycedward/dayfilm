@@ -184,15 +184,21 @@ function normalizeLocalAi(value: unknown, base: LocalAiSettings): LocalAiSetting
     typeof record.timeoutMs === 'number' && Number.isFinite(record.timeoutMs)
       ? Math.round(Math.min(MAX_AI_TIMEOUT_MS, Math.max(MIN_AI_TIMEOUT_MS, record.timeoutMs)))
       : base.timeoutMs
+  const keepAlive =
+    typeof record.keepAliveSec === 'number' && Number.isFinite(record.keepAliveSec)
+      ? Math.max(-1, Math.round(record.keepAliveSec))
+      : base.keepAliveSec
   return {
     enabled: normalizeBool(record.enabled, base.enabled),
     baseUrl,
-    model: normalizeLine(record.model, MAX_MODEL, base.model),
+    classifyModel: normalizeLine(record.classifyModel, MAX_MODEL, base.classifyModel),
+    summaryModel: normalizeLine(record.summaryModel, MAX_MODEL, base.summaryModel),
     timeoutMs: timeout,
     summaryWindowMin:
       typeof record.summaryWindowMin === 'number' && SUMMARY_WINDOW_VALUES.includes(record.summaryWindowMin)
         ? record.summaryWindowMin
-        : base.summaryWindowMin
+        : base.summaryWindowMin,
+    keepAliveSec: keepAlive
   }
 }
 
