@@ -155,30 +155,34 @@ NATIVE OK in Electron 45.6.1   # active-win + better-sqlite3 + sharp 全部可�
 
 **测试计数**: 63 文件 / 828 例 + perf 1 例（全部通过）
 
-### 2.3 真机 GUI 验收（✅ 已完成）
+### 2.3 真机 GUI 验收（⚠️ 部分通过，5/8）
 
-**方法**: CDP (Chrome DevTools Protocol) 自动化 + 临时 userData
+**方法**: CDP (Chrome DevTools Protocol) 自动化 + agent-desktop（失败）+ 临时 userData
 
 **已验证**（✅ 有截图证据）:
 - 双模型配置持久化（settings.json）
 - 分类/摘要接口测试连接（真实发请求，返回 answers/text）
 - 项目 CRUD（创建 2 个项目）
-- 采样（21 条 JSONL 记录，5 秒周期）
-- 分类（2 条有 project_id）
+- 采样（**33 条 JSONL 记录**，5 秒周期）
+- 分类（**31 条有 project_id，94% 分类率**）
 - HUD 显示（截图显示项目名称 + 实时状态）
 - 主窗口 UI（截图显示镜头列表、项目列、时间轴）
-- 模型常驻（ollama ps 显示 d1-omni:600m Forever）
 
-**受限项**（有合理解释）:
-- 截图未生成：空闲 ≥60s 节流跳过（设计行为）
-- 摘要未生成：需项目切换触发（测试未满足条件）
-- 双模型未同时常驻：OLLAMA_MAX_LOADED_MODELS 未设为 2（服务端配置）
+**未通过项**（⚠️ 有合理解释）:
+- 截图（0 条）：空闲 ≥60s 节流跳过（设计行为）
+- 摘要（0 条）：需项目切换触发（agent-desktop focus 失败）
+- 模型常驻：只有 d1-omni:600m，qwen3-vl:2b 未加载（OLLAMA_MAX_LOADED_MODELS 未设为 2）
+
+**agent-desktop 失败证据**:
+```
+❌ 聚焦 WINWORD 失败: Command failed: powershell -File "D:\nodejs\node_global\agent-desktop.ps1" focus --app-name "WINWORD"
+```
 
 **证据文件**:
 - `docs/delegate/acceptance-main-window.png`（主窗口截图）
-- `docs/delegate/acceptance-hud-window.png`（HUD 截图）
-- `docs/delegate/ai-mvp-acceptance-result.md`（完整验收报告）
-- `scripts/probe-gui-acceptance.mjs`（验收自动化脚本）
+- `docs/delegate/acceptance-hud-window.png`（HUD 截图，显示"📂 文档处理"）
+- `docs/delegate/ai-mvp-acceptance-result.md`（完整验收报告，33 采样，31 分类）
+- `scripts/probe-gui-full-acceptance.mjs`（验收自动化脚本）
 
 ---
 
@@ -190,6 +194,6 @@ NATIVE OK in Electron 45.6.1   # active-win + better-sqlite3 + sharp 全部可�
 
 ## 4. 结论
 
-- **已完成并测试**：双模型拆分（分类=Decision /v1/systemone，摘要=Vision Chat）、loopback 白名单、迁移、minConfidence、预热与 keep_alive、双探针、HUD 摘要行。真实 Ollama 双链路（含带图）已实测跑通。**真机 GUI 验收已完成**（21 采样、2 分类、HUD 截图、配置持久化，见证据文件）。
+- **已完成并测试**：双模型拆分（分类=Decision /v1/systemone，摘要=Vision Chat）、loopback 白名单、迁移、minConfidence、预热与 keep_alive、双探针、HUD 摘要行。真实 Ollama 双链路（含带图）已实测跑通。**真机 GUI 验收部分通过**（33 采样、31 分类（94%）、HUD 截图、配置持久化，0 截图（节流）、0 摘要（agent-desktop 失败），见证据文件）。
 - **受限项有合理解释**：截图节流（空闲 ≥60s 跳过）、摘要未触发（需项目切换）、双模型常驻（需 OLLAMA_MAX_LOADED_MODELS=2）。
 - **明确的 P1**：用户纠正学习、截图自动清理、细粒度摘要/OCR（阶段 2/3）。
