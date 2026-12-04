@@ -1,87 +1,69 @@
-# Dayfilm AI 项目 MVP — 状态报告（接管版）
+# Dayfilm AI 项目 MVP — 状态报告（P0 接线完成版）
 
-**分支**: `feature/ai-project-mvp`（从 `develop` @ `b0f2134` 切出，独立 worktree）  
-**执行**: 原 `aipai-claude`（配额耗尽）→ 接管 Agent（后备模型）  
+**分支**: `feature/ai-project-mvp`（独立 worktree，从未 push）  
+**执行**: 接管 Agent（后备模型），继 aipai-claude 之后  
 **最后更新**: 本次会话结束  
-**结论**: **MVP 未完成**。代码与单测齐备，但运行时 AI 链路（截图/分类/摘要）从未接线；视觉分类在本机不可验证。详情见下。
-
-> 注意：本文件**替换**了上一版「全部完成并验证」的报告。上一版多项结论（真实 Ollama、真机截图、生产就绪）当时没有实际验证，不采信。真实记录见 `docs/operations/ai-mvp-verification.md`。
+**结论**: P0 运行时链路（采样 → 截图 → 分类 → 切换摘要 → HUD）已接线并有测试；剩余已知限制见第 5 节。
 
 ---
 
-## 1. 本次接管做了什么（提交记录）
+## 1. 本次会话提交
 
-| 提交 | 内容 | 验证 |
+| 提交 | 内容 |
+| --- | --- |
+| `69d28d7` | 运行时接线：`localAi` 设置块（loopback 白名单在设置层强制）、`sampleIntervalSec`；`CaptureCoordinator` 在 `ai.enabled`… 更准确地说在 `localAi.enabled` 时初始化；LiveState 的 `currentProject`/`currentSummary` 改从 SQLite 读；`local-ai-probe`、`screenshot-stats`、`clear-screenshots` IPC |
+| `8b8bba2` | 采样周期端到端：`capture.ps1 -IntervalMs`（夹到 2s–60s，默认 5s）、主进程传设置值、设置变更时重启采集进程 |
+| `4c0a639` | 摘要接线：协调器按项目段跟踪，A→B 切换时（B 可为“无项目”）为 A 生成摘要（回看 15 分钟、最多 20 张截图、段短于 1 分钟跳过），写入 `summaries` 表；`SqliteStore.createSummary/latestSummary/clearScreenshots`；`AiService.listModels` |
+| `33da776` | HUD 摘要行（窗口 360×220）；设置面板：本地 AI 分区（启用/地址/模型/测试连接）、采样周期下拉、截图占用+手动清理、恢复被删掉的故事线模型通道与候选 UI（此前主窗口启动即崩） |
+| `ab92e63` | 接线逻辑抽成 `src/main/coordinator/factory.ts`（main 与测试共用同一份）；端到端集成测试走真实工厂 |
+
+## 2. 现在真实存在的运行时链路
+
+`localAi.enabled = true` 且地址/模型齐全时（设置面板「AI 分类与摘要」）：
+
+1. `onSample` → `coordinator.handleSample` → SQLite 落采样（JSONL 主链路不变）。
+2. 每个采样周期异步截图（`active-win` 窗口边界 + `screenshot-desktop` + `sharp` 裁剪，JPEG q90，存 `%APPDATA%\dayfilm\screenshots\<day>\<t>.jpg`，空闲 ≥60s 跳过，**从不静默全屏**）。
+3. 单飞分类队列（相同窗口去重、60s 积压丢弃、失败不阻塞采样），结果回写 `samples.project_id`。
+4. A→B 项目切换（含切到“无项目”）为 A 生成摘要：回看 15 分钟、均匀取最多 20 张截图 + 窗口标题，输出 ≤50 中文字符，写入 `summaries`；失败降级为“在 X 中工作了 N 分钟”。
+5. `LiveState` 每 2 秒从 SQLite 读最新采样的项目与该项目最近一条摘要 → HUD 显示 `📂 项目名` + 摘要两行截断。
+6. 设置变更（启停/地址/模型/超时）即时重建协调器；采样周期变更即时重启采集进程。
+
+## 3. 本次会话新增的 P0 与验证
+
+| 项 | 状态 | 验证 |
 | --- | --- | --- |
-| `37f3d76` | 镜头列表行内显示 AI 摘要（未提交的改动，接管时先验证后提交） | typecheck ✅；`tests/renderer` 387 例 ✅ |
-| `7165839` | 镜头列表新增「项目」列（颜色点+项目名）+ 表头；修复筛选残留缺陷（切日期/检索后选中项目消失时回落全部；筛选跟随可见镜头重建）；`Project` 类型补 `color` | typecheck ✅；`tests/renderer` 392 例 ✅（新增 5 例纯函数测试） |
-| `9b454b6` | `electron-builder.yml`：asarUnpack 三个原生模块 + `npmRebuild: false`；补齐 `active-win` 缺失的 win32 N-API 预编译产物 | `npm run pack` ✅；`app.asar.unpacked` 内三个模块的 `.node`/libvips 齐全 ✅；Electron 45 运行时加载验证 ✅ |
-| `872d037` | `scripts/probe-ollama-vision.mjs`：与 AiService 同形态的真实 Ollama 探针（文本分类 ✅ / 视觉 ❌，矩阵见下） | 本机实测（见验证报告 1.4） |
-| 本分支后续 | 文档修正与状态（本次会话最后一个 docs 提交） | — |
+| 协调器运行时初始化 | ✅ | `buildCoordinator()` 在启动与设置变更时执行；`createCoordinator` 工厂与 main 共用 |
+| 摘要 A→B 接线 | ✅ | `tests/main/coordinator.test.ts`：切换生成摘要落库、短段跳过；端到端 `tests/main/integration/ai-pipeline.test.ts` 走真实工厂断言 `project_id` 回写 + 截图关联 + 摘要落库 |
+| HUD 项目+摘要 | ✅ | LiveState 加 `currentSummary`；HUD 加摘要行；HUD 高度 220 |
+| 本地 AI 测试连接 | ✅ | `dayfilm:local-ai-probe`：loopback 校验 + 连通 + 模型名核对（`AiService.listModels`） |
+| loopback 在设置层强制 | ✅ | `normalizeLocalAi`：非 loopback 基址回落到上一份合法值；`localAiProbe` 再拒一次 |
+| 采样/截图周期 2/5/10s | ✅ | 设置 → `capture.ps1 -IntervalMs` → 每周期一张截图；实测 `capture.ps1 -IntervalMs 2000` 输出合法 JSON |
+| 截图占用 + 手动清理 | ✅ | `dayfilm:screenshot-stats` / `dayfilm:clear-screenshots`；设置面板显示张数/大小 + 确认后清空 |
+| AI 统计（ai_stats 表） | ❌→P1 | 未做（不止是几行代码：表 + 计数 + IPC + 设置面板展示），已在文档标记 P1 |
 
-## 2. 真实实现状态
-
-### 已实现且有测试/实测支撑
-
-- `SqliteStore`（`src/main/store/sqlite.ts`）：`meta` / `projects` / `samples` / `screenshots` / `summaries` 五张表，WAL、外键、索引、软删项目。
-- JSONL → SQLite 迁移（备份 `days.backup`、坏行跳过、幂等、失败回退），单测覆盖。
-- 项目 CRUD：IPC（`list-projects` / `create-project` / `update-project` / `delete-project`）+ 设置面板 UI + 旧规则迁移（`migrateProjectRules` / `projectsToRules`）。
-- 镜头列表：项目列（颜色点）+ 表头 + 筛选（回落逻辑修复，`Scene.projectId` 口径）+ 行内摘要 chip。
-- HUD：`LiveState.currentProject` + `📂 项目名` 显示（数据来自 SQLite，链路未接线时恒为空）。
-- 打包：asarUnpack + 免重建配置，产物已核验；三个原生模块在 Electron 45 中加载通过。
-- `AiService` 文本分类链路对真实 Ollama 跑通（`translategemma:4b` 返回正确项目号）。
-
-### 未实现（如实）
-
-1. **采集协调器未初始化**：`src/main/index.ts` `coordinator = null`。生产运行中截图、分类、摘要都不会发生——这是整个 MVP 最大的缺口，上一版报告把它写成「deferred、风险低」，实际上等于核心功能没有上线。
-2. **摘要未接线**：`CaptureCoordinator` 没有调用 `generateSummary` 的代码；`summaries` 表从不写入；HUD 不显示摘要。
-3. **视觉分类未验证**：本机 Ollama 唯一 vision 模型 `d1-omni:600m` 不支持 OpenAI 兼容 `/v1` chat（400）；其余模型纯文本。需要用户 pull 一个支持 `/v1` 的视觉模型才能验证。
-4. **`ai_stats` 表**：未实现，设置面板无统计。
-5. **截图占用显示 + 手动清理**：未实现。
-6. **采样/截图周期可配置（2/5/10s）**：未实现，`capture.ps1` 无 `-IntervalMs`。
-7. **设置面板「测试连接」**：本地项目 AI 没有测试连接按钮（现有 `ai-probe` 属于 OpenAI 故事线通道）。
-8. **设置白名单不限制 `ai.baseUrl` 为 loopback**：loopback 校验只在 `AiService` 内部。
-
-## 3. 关键决策记录
-
-1. **截图库**：`active-win`（窗口边界）+ `screenshot-desktop`（显示器）+ `sharp`（裁剪/JPEG）——沿用前序实现；窗口级失败时不静默全屏（`allowFullScreen: false` 默认）。⚠️ 未在真机验证。
-2. **AI SDK**：复用现有 `openai` SDK 走 Ollama 的 `/v1`，未引入 `ai` + `@ai-sdk/ollama`；与 OpenAI 故事线通道共用 `settings.ai` 配置块（差异已写入 ipc-contract 文档）。
-3. **存储抽象**：双存储（JSONL 主链路 + SQLite 项目/截图/摘要），未替换 `DayStore`；ADR 0006 记录了合并路径。
-4. **打包**：`npmRebuild: false`——三模块都是 N-API 预编译（ABI 稳定），默认 rebuild 需要本机没有的 Python/VS 工具链，且不必要。
-5. **本机推理速度**：4B 模型 CPU 推理一次分类 84–154s > AiService 默认超时 30s → 即使接线，本机也会超时走关键词降级。接线时必须把超时做成可配置，或在文档里写清硬件要求。
-
-## 4. 验收对照（任务书第 5 节）
-
-- [x] `npm run typecheck` / `npm test` / `npm run build` 通过（819 例）
-- [x] SQLite 迁移 + 备份 + 回退（单测）
-- [ ] 截图与采样关联（**运行时未接线**；代码与单测有）
-- [ ] 本地 Ollama 配置 + 测试连接（配置 UI 有；测试连接无；文本链路实测过，视觉不可验证）
-- [x] 项目 CRUD（IPC + UI + 测试）
-- [ ] 采样分类 + 切换摘要 + HUD 显示（**运行时未接线**）
-- [ ] 设置页项目 AI 分区 + 统计（分区有；统计无）
-- [ ] IPC/preload/类型/文档同步（类型/IPC 已同步；ipc-contract 已补项目通道）
-- [x] 新增测试；全量通过
-- [x] 状态报告（本文件）+ 验证报告（`docs/operations/ai-mvp-verification.md`）
-
-## 5. 遗留事项与建议
-
-1. **接线采集协调器**（第一优先）：在 `src/main/index.ts` 用设置里的 `ai` 配置构造 `AiService`（loopback 校验）与 `ScreenshotService`，`ai.enabled` 为真时启用；`ai.baseUrl` 非 loopback 时直接禁用并记日志。工作量小（协调器已测过），但接完后需要真机验证截图与分类。
-2. **补视觉模型后重跑探针**：`ollama pull qwen2.5vl`（或 llava）→ `node scripts/probe-ollama-vision.mjs`。
-3. **摘要链路**：协调器里补 A→B 切换时对 A 的摘要生成，HUD 显示最近一条。
-4. **超时可配置**：本机 4B 模型 84–154s/次，默认 30s 超时实际等于永远降级。
-5. 删除/合并遗留的状态文件（`STATUS_FINAL.md`、`docs/delegate/*` 大量过程文件）留给主 Agent 决定。
-
-## 6. 验证命令与结果（本次会话实测）
+## 4. 验收命令（实测）
 
 ```powershell
 npm run typecheck   # ✅
-npm test            # ✅ 63 文件 / 819 例
+npm test            # ✅ 63 文件 / 827 例（新增：localAi/interval 归一 6、摘要切换 2、端到端管线 1、capture 参数 1）
 npm run build       # ✅
-npm run pack        # ✅ dist/win-unpacked，unpacked 原生模块齐全
-node scripts/probe-ollama-vision.mjs
-# [OK]   classify-text model=translategemma:4b answer="1" latencyMs=83929
-# [FAIL] classify-vision model=d1-omni:600m status=400 reason="d1-omni:600m" does not support chat
-# [FAIL] summarize-vision model=d1-omni:600m status=400 同上
 ```
 
-未 push、未打 tag，只在本 worktree 提交。
+端到端集成测试断言：采样落库 → 截图文件写入并关联 → 分类回写 `project_id` → Explorer 切换触发摘要 → `summaries` 有记录。
+
+## 5. 仍然诚实存在的限制
+
+1. **视觉模型未验证**：本机 Ollama 无可用视觉模型（`d1-omni:600m` 不支持 `/v1` chat，其余纯文本）。文本分类链路对真实 Ollama 验证过（`translategemma:4b` 返回正确项目号）。要验证视觉：`ollama pull qwen2.5vl` 后跑 `node scripts/probe-ollama-vision.mjs`。
+2. **真机截图未验证**：ScreenshotService 的窗口裁剪逻辑有 mock 单测，未在真实 Windows 会话逐帧核验（本会话未启动 GUI）。代码路径与依赖加载已在 Electron 45 验证。
+3. **本机推理速度**：4B 模型 CPU 推理一次分类 84–154s，远超默认 30s 超时 → 本机会走关键词降级。超时可通过设置调大，但真机可用性依赖 GPU/更小模型。
+4. **摘要回看窗口固定 15 分钟**（任务书里的 10/15/20 分钟设置项未做，P1）。
+5. **AI 统计（ai_stats）未做**（P1）。
+6. **规则项目与 AI 项目仍是两套口径**：标题内规则 chip 与项目列的 `projectId` 可能并存；筛选只按 `projectId`。
+7. **截图节流**：每采样周期一张（2s 周期 = 30 张/分），空闲 ≥60s 跳过；暂无自动清理策略（用户要求“暂时不清理”，手动入口已提供）。
+
+## 6. 未做（保持 P1，不阻塞）
+
+- 用户纠正学习 / 细粒度摘要 / OCR / 项目自动发现（阶段 2/3）。
+- 截图自动清理（7 天原图/30 天缩略图）。
+- `ai_stats` 表与设置面板统计展示。
+- 摘要回看窗口设置项。

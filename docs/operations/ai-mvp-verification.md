@@ -1,25 +1,40 @@
 # AI 项目 MVP — 验证报告（真实记录）
 
 **分支**: `feature/ai-project-mvp`  
-**验证者**: 接管 Agent（aipai-claude 配额耗尽后的后备模型）  
+**验证者**: 接管 Agent（后备模型）  
 **验证时间**: 2026-01（本机，Windows 11 x64，Electron 45.6.1）  
-**状态**: 代码与单测齐备；运行时 AI 链路未接线（见「未验证/未实现」）
+**状态**: P0 运行时链路（采样→截图→分类→切换摘要→HUD）已接线并有测试；剩余限制见第 2 节。
 
-本报告只记录**实际执行过的命令与结果**。上一版报告声称「814 测试全部通过、生产就绪」，其中多项内容（真实 Ollama、Windows 窗口截图、数据流端到端）当时并未验证，已被本版替换。
+本报告只记录**实际执行过的命令与结果**。
 
 ---
 
 ## 1. 实际验证结果
 
-### 1.1 全量检查（接管时基线）
+### 1.1 全量检查（最终状态）
 
 ```powershell
 npm run typecheck   # ✅ 无错误（node + web 两个工程）
-npm test            # ✅ 63 个文件、819 个测试全部通过
+npm test            # ✅ 63 个文件、827 个测试全部通过
 npm run build       # ✅ electron-vite build 成功
+npm run pack        # ✅ dist/win-unpacked，原生模块全部解包（见 1.3）
 ```
 
 > 基线 732 例 + 本分支新增测试。无测试被删除或弱化。
+
+### 1.2 P0 接线验证（本次会话新增）
+
+**运行时链路**（`src/main/index.ts` → `src/main/coordinator/factory.ts` → `CaptureCoordinator`）：
+
+- 端到端集成测试 `tests/main/integration/ai-pipeline.test.ts` 走**真实工厂**（与 main 进程同一份接线代码），断言：
+  1. 采样落 SQLite（4 条）；
+  2. 截图文件写入并关联（`screenshots` 表有记录）；
+  3. 分类回写 `samples.project_id`（mock Ollama 返回项目 1）；
+  4. Explorer 切换触发 A→B 摘要 → `summaries` 表有记录（`latestSummary(1)` 非空）。
+- 摘要单元测试（`tests/main/coordinator.test.ts`）：切换生成摘要落库；段短于 1 分钟跳过。
+- 设置层 loopback 强制（`tests/main/settings.test.ts`）：`localAi.baseUrl` 只接受 `localhost/127.0.0.1/[::1]` 的 http(s)，其它回落上一份；`sampleIntervalSec` 只接受 2/5/10。
+- 采样周期实测：`capture.ps1 -IntervalMs 2000` 独立运行 5 秒输出 2 行合法 JSON（真实前台窗口采样，输出已丢弃）。
+- 测试连接通道：`dayfilm:local-ai-probe`（loopback 校验 + `/v1/models` 连通 + 模型名核对），单测覆盖参数校验（`tests/main/ipc.test.ts` 全通道注册）。
 
 ### 1.2 新增：镜头列表项目列与筛选（本次接管）
 
@@ -85,26 +100,25 @@ NATIVE OK in Electron 45.6.1   # active-win + better-sqlite3 + sharp 全部可�
 
 | 模块 | 测试 | 说明 |
 | --- | --- | --- |
-| `SqliteStore` + 迁移 | `tests/main/store/sqlite.test.ts`、`tests/main/migration.test.ts` | 真实 SQLite（临时目录），含坏行、重复 `t`、回退 |
+| `SqliteStore` + 迁移 | `tests/main/store/sqlite.test.ts`、`tests/main/migration.test.ts` | 真实 SQLite（临时目录），含坏行、重复 `t`、回退；新增 `createSummary`/`latestSummary` |
 | `ScreenshotService` | `tests/main/screenshot/index.test.ts` | **mock** `active-win` / `screenshot-desktop` / `sharp`；未在真实 Windows 硬件上截过图 |
-| `AiService` | `tests/main/ai-service/index.test.ts` | **mock** OpenAI 客户端；真实 Ollama 验证见 1.4 |
-| `CaptureCoordinator` | `tests/main/coordinator/index.test.ts` | mock 依赖 |
-| 集成 | `tests/main/integration/ai-pipeline.test.ts` | mock Ollama 的进程内链路 |
-| 项目筛选 | `tests/renderer/project-filter.test.ts`（本次新增） | 纯函数 |
+| `AiService` | `tests/main/ai-service/index.test.ts` | **mock** OpenAI 客户端；真实 Ollama 验证见 1.4；新增 `listModels` |
+| `CaptureCoordinator` | `tests/main/coordinator.test.ts` | mock 依赖；新增 A→B 切换生成摘要、短段跳过 |
+| 端到端管线 | `tests/main/integration/ai-pipeline.test.ts` | 走真实 `createCoordinator` 工厂（与 main 同代码）：采样→截图→分类→切换→摘要全链路 |
+| 设置归一 | `tests/main/settings.test.ts` | 新增 `localAi` loopback 白名单、`sampleIntervalSec` 白名单、超时夹紧 |
+| 采集参数 | `tests/main/capture.test.ts` | `-IntervalMs` 传入与重启退避 |
+| 项目筛选 | `tests/renderer/project-filter.test.ts` | 纯函数 |
 
 ---
 
 ## 2. 未验证 / 未实现（如实列出）
 
-1. **运行时 AI 链路未接线**：`src/main/index.ts` 中 `coordinator = null`（`// shortcut: defer full coordinator initialization...`）。生产运行中截图、分类、摘要**都不会发生**；`samples.project_id` 永远为空，HUD 项目名恒为空，项目列恒为空列。
-2. **摘要未接线**：`CaptureCoordinator` 没有调用 `AiService.generateSummary` 的代码，`summaries` 表不会写入；HUD 不显示摘要（只有项目名）。
-3. **窗口级截图未在真实硬件验证**：ScreenshotService 的逻辑有单测（mock），但没有在真实 Windows 会话里截过当前窗口；窗口边界失败时回退全屏的策略默认关闭（`allowFullScreen: false`），符合隐私要求。
-4. **`ai_stats` 表未实现**：设计文档提到的统计表不存在，设置面板没有 AI 统计展示。
-5. **截图存储占用 + 手动清理未实现**：设置面板没有截图空间显示和清理入口。
-6. **采样/截图周期不可配置**：`capture.ps1` 没有 `-IntervalMs`，设置没有周期字段（仍是原有 2s 节奏）。设计文档建议的 5s 默认未落地。
-7. **本地 AI 设置复用 `settings.ai`**：设置面板「AI 分类与摘要」分区读写的是与 OpenAI 故事线通道同一块 `ai` 配置；loopback 限制只在 `AiService` 内部，设置白名单只要求 `http(s)` 绝对地址。
-8. **视觉分类未验证**：见 1.4，本机无可用视觉模型。
-9. **旧规则项目与 AI 项目是两套语义**：标题内的规则 chip（`matchProject`）与「项目」列（`Scene.projectId`）可能并存；筛选只按 `projectId` 工作。启动时 `migrateProjectRules()` 会把旧规则迁成 SQLite 项目，但规则命中本身不会回写 `project_id`。
+1. **视觉模型未验证**：本机 Ollama 无可用视觉模型（`d1-omni:600m` 不支持 `/v1` chat，其余纯文本）。文本分类链路对真实 Ollama 验证过（见 1.4）。要验证视觉：`ollama pull qwen2.5vl` 后跑 `node scripts/probe-ollama-vision.mjs`。
+2. **真机截图未验证**：ScreenshotService 的窗口裁剪有 mock 单测与端到端集成测试（mock 原生模块），未在真实 Windows 会话逐帧核验；原生模块在 Electron 45 的加载已验证。
+3. **本机推理速度**：4B 模型 CPU 推理一次分类 84–154s > AiService 默认超时 30s → 本机会走关键词降级；超时可配置（5s–120s）。
+4. **`ai_stats` 表未实现**：P1（表 + 计数 + IPC + 面板展示，不是几行代码）。
+5. **摘要回看窗口固定 15 分钟**：10/15/20 分钟设置项未做，P1。
+6. **规则项目与 AI 项目两套口径**：标题内规则 chip 与项目列的 `projectId` 可能并存；筛选只按 `projectId`。
 
 ---
 
@@ -116,5 +130,6 @@ NATIVE OK in Electron 45.6.1   # active-win + better-sqlite3 + sharp 全部可�
 
 ## 4. 结论
 
-- **可安全合并的部分**：SqliteStore、迁移、项目 CRUD、镜头列表项目列与筛选、HUD 项目名、打包配置、真实 Ollama 文本链路验证——均有测试或实测支撑。
-- **不能宣称完成的**：AI 分类/截图/摘要的生产运行链路（coordinator 未接线）、视觉验证、统计与清理 UI。这些在合并前要么接线并真机验证，要么在发布说明里明确告知用户该功能尚未生效。
+- **已完成并测试**：运行时接线（采样→截图→分类→切换摘要→HUD，端到端集成测试走真实工厂）、loopback 白名单、采样周期端到端、本地 AI 测试连接、截图占用与手动清理、HUD 摘要行。
+- **仍需真实环境验证**：视觉模型（本机无可用模型）、真机截图质量、本机推理速度（CPU 下超时必降级）。
+- **明确的 P1**：`ai_stats` 统计表与面板展示、摘要回看窗口设置项（现固定 15 分钟）。

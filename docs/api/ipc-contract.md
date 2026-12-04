@@ -30,6 +30,9 @@
 | `dayfilm:create-project` | `name: string`, `description: string` | `number` | 新建项目，返回 ID；名称 ≤32 字，描述 ≤200 字 |
 | `dayfilm:update-project` | `id: number`, `name: string`, `description: string` | 无 | 更新项目名与描述 |
 | `dayfilm:delete-project` | `id: number` | 无 | 删除项目；关联采样的 `project_id` 置 NULL（外键 ON DELETE SET NULL） |
+| `dayfilm:local-ai-probe` | `{ baseUrl, model, timeoutMs }` | `{ ok, detail }` | 本地项目 AI 的“测试连接”：loopback 校验 + `/v1/models` 连通 + 模型名核对；不写设置 |
+| `dayfilm:screenshot-stats` | 无 | `{ files, bytes }` | 截图目录文件数与总字节数 |
+| `dayfilm:clear-screenshots` | 无 | `{ removed, bytes }` | 删除全部截图（文件 + 记录） |
 | `dayfilm:quit` | 无 | 无 | 停止采集并退出应用 |
 
 ## 窗口按钮通道
@@ -56,13 +59,13 @@
 | `dayfilm:projection-toggle` | 无 | 全局快捷键 `Ctrl+Alt+P` 触发放映切换 |
 | `dayfilm:maximized-changed` | `boolean` | 主窗口最大化 / 还原时 |
 
-`LiveState` 含 `capturing`（子进程存活）、`captureError`、`storageError`（落盘或清理异常）、`paused`（用户暂停）、`now`、`scene`（正在拍摄的镜头，空闲为 `null`）、`day`（当日汇总）与 `currentProject`（最新采样的 AI 分类项目 `{ id, name }`；分类链路未接线时恒为 `null`）。
+`LiveState` 含 `capturing`（子进程存活）、`captureError`、`storageError`（落盘或清理异常）、`paused`（用户暂停）、`now`、`scene`（正在拍摄的镜头，空闲为 `null`）、`day`（当日汇总）、`currentProject`（最新采样的 AI 分类项目 `{ id, name }`，从 SQLite 读）与 `currentSummary`（该项目最近一条摘要，无则 `null`）。
 
 ## preload 暴露的入口
 
 | 全局对象 | 方法 | 对应能力 |
 | --- | --- | --- |
-| `window.dayfilm` | `DayfilmApi` 的全部方法 + `onTick` | 上表 19 个 invoke 通道与 `tick` 推送 |
+| `window.dayfilm` | `DayfilmApi` 的全部方法 + `onTick` | 上表 22 个 invoke 通道与 `tick` 推送 |
 | `window.dayfilmWindow` | `minimize` / `toggleMaximize` / `close` / `onMaximizeChange` | 三个窗口按钮与最大化通知 |
 | `window.dayfilmProjection` | `onToggle` | 放映切换通知 |
 | `window.dayfilmHud` | `open` | HUD 单击打开主窗口 |
@@ -78,7 +81,8 @@ HUD 页面同样拿到完整的 `window.dayfilm`，但它只用 `live` / `onTick
 - `dayfilm:get-day` 省略日期时取当天；非法日期返回空汇总，但 `date` 字段回填请求的那个日期。
 - `dayfilm:search` 只检索“时间词点名的日期”与保留范围的交集；没有时间词时取最近 7 天。查询先归一化（全角折半角、去后缀与脏标记），多词时要求全部命中（`title` 或 `exe`），排序先按标题命中词数，再按开始时刻倒序，截断到 200 条。返回值里的 `reason` 与匹配同一趟算出（命中的词与日期），`coverage` 区分 `full` / `partial` / `expired`，`retainedFrom` 是保留范围内最早的一天。
 - 模型通道是主进程唯一的网络出口：默认关闭，启动、采样、翻日与渲染路径上没有任何请求；只有 `dayfilm:ai-stories` / `dayfilm:ai-probe` 会访问 `ai.baseUrl`（超时 20 秒，失败只降级为确定性候选）。
-- 项目 AI（分类/摘要）设置复用同一块 `ai` 配置（设置面板「AI 分类与摘要」分区）；loopback 限制只在 `AiService` 内部执行，设置白名单不限制 `ai.baseUrl`。项目 AI 的运行时链路（采集协调器）尚未接线：`coordinator = null`，因此分类、截图、摘要目前不会发生，也不会产生网络请求。
+- 本地项目 AI 有独立的 `localAi` 设置块（启用/基址/模型/超时）：基址白名单在设置层强制（非空时必须 http(s) 且 host 为 `localhost`/`127.0.0.1`/`[::1]`，否则回落上一份合法值），`AiService` 构造时再拒一次；启用且配置齐全时主进程初始化采集协调器（`src/main/coordinator/factory.ts`），采样→截图→分类→摘要链路生效，配置变更即时重建。
+- `dayfilm:set-settings` 新增白名单字段：`localAi.enabled`（Boolean）、`localAi.baseUrl`（loopback http(s)）、`localAi.model`（≤64 字去控制字符）、`localAi.timeoutMs`（夹到 5s–120s）、`sampleIntervalSec`（只接受 2/5/10，默认 5）；未知字段丢弃、缺省用默认，旧设置文件不受影响。
 - 四种导出都由主进程弹保存对话框，强制扩展名（`.md` / `.edl` / `.pdf` / `.png`），用户取消返回 `{ path: '' }`。
 - `dayfilm:set-settings` 只处理白名单字段：`retentionDays` 取 0/7/30/90/365；`redactTerms` trim、去空、去重、单条 ≤64 字符、最多 100 条；`projects` 名称 ≤32 字、最多 20 条、每条关键词 ≤20 个；`autoExtraUnderSec` 取 0/3/10/30；`sound.mode` 取 `projector` / `cuts`，`sound.volume` 夹到 0–1；`hud.visible` 按 `Boolean()` 归一，`hud.x` / `hud.y` 只收有限数；`ai.baseUrl` 必须是 `http(s)` 绝对地址（空串表示未配置），`ai.model` ≤64，`ai.apiKey` ≤256 且去控制字符（空串表示清除；界面里留空提交表示保留旧 key，只有“清除 key”按钮才发空串）。非法值回落到当前值。
 - 主进程只接受来自本应用窗口、本应用页面的调用（开发模式的 devserver 地址，或本地 `index.html`）；其余来源直接拒绝，只记通道名。

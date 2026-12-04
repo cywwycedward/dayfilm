@@ -1,7 +1,7 @@
 # Dayfilm v5: AI 项目分类与摘要
 
 **版本**: v5.0  
-**状态**: 部分实现（代码与测试齐备，运行时 AI 链路未接线，见「实现状态」）  
+**状态**: 已实现（运行时链路已接线；视觉模型需用户安装，见「实现状态」）  
 **日期**: 2024
 
 ## 概述
@@ -10,13 +10,11 @@ v5 引入 AI 驱动的项目自动分类和场景摘要生成，让导演 HUD �
 
 ## 实现状态（真实、可核验）
 
-以下各模块的代码与单元测试都在 `feature/ai-project-mvp` 分支上，但**运行时接线只到一半**：
-
-- ✅ SqliteStore、JSONL→SQLite 迁移、项目 CRUD（IPC + 设置面板）、镜头列表项目列与筛选、HUD 项目名显示、asarUnpack 打包配置——已实现并可验证。
-- ❌ 采集协调器未初始化：`src/main/index.ts` 里 `coordinator = null`，采样→截图→分类的运行时链路不会执行；截图、分类、摘要都不会在生产运行中发生。
-- ❌ 摘要生成只在 `AiService` 层存在，`CaptureCoordinator` 从未调用它，`summaries` 表不会写入；HUD 只显示项目名，不显示摘要。
-- ❌ 视觉分类未验证：本机 Ollama 只有 `d1-omni:600m` 报告 vision 能力，但它不支持 OpenAI 兼容 `/v1` chat；其余模型均为纯文本。
-- ⚠️ 本地 AI 设置复用 `settings.ai`（与 OpenAI 故事线通道同一块配置）；loopback 限制只在 `AiService` 内部执行，设置白名单不限制 `ai.baseUrl`。
+- ✅ SqliteStore、JSONL→SQLite 迁移、项目 CRUD（IPC + 设置面板）、镜头列表项目列与筛选、HUD 项目名与摘要、打包配置、采样周期端到端、本地 AI 测试连接、截图占用与手动清理——已实现并有测试。
+- ✅ 采集协调器已接线：`localAi.enabled` 且配置齐全时，`src/main/coordinator/factory.ts`（main 与测试共用）构造协调器，采样→截图→分类→SQLite 回写→A→B 切换摘要全链路生效；设置变更即时重建。
+- ✅ 摘要已接线：项目切换时（含切到“无项目”）为旧项目生成摘要（回看 15 分钟、最多 20 张截图、段短于 1 分钟跳过），写入 `summaries`，HUD 显示当前项目最近一条。
+- ⚠️ 视觉分类未验证：本机 Ollama 只有 `d1-omni:600m` 报告 vision 能力，但它不支持 OpenAI 兼容 `/v1` chat；其余模型均为纯文本。需用户 `ollama pull` 一个支持 `/v1` 的视觉模型（如 `qwen2.5vl`）并跑 `scripts/probe-ollama-vision.mjs` 验证。
+- ⚠️ `localAi.baseUrl` 的 loopback 限制在设置白名单与 `AiService` 两层强制。
 
 ## 核心功能
 
@@ -65,8 +63,8 @@ Sample → CaptureCoordinator → AiService.classify() → SqliteStore.appendSam
 
 **显示内容**（当前实现）:
 - 当前项目名称（📂 Project Name）
-- 摘要暂未显示（待接线后实现）
-- 位置：HUD 中部，exe 和 title 下方
+- 当前项目最近一条摘要（最多两行，无则隐藏）
+- 位置：HUD 中部，exe 和 title 下方；窗口 360×220
 
 **更新频率**: 每 2 秒随 LiveState 更新
 

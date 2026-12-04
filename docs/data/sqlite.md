@@ -9,7 +9,7 @@
 
 Dayfilm v5 引入 SQLite，专门存储项目、AI 分类、截图与摘要。与现有 JSONL 采样存储并行（双存储），迁移与回退策略见 [ADR 0006](../agents/adr/0006-sqlite-storage.md) 与 `src/main/store/migration.ts`。
 
-> 当前运行时状态：采集协调器未接线（`coordinator = null`），因此 `samples.project_id`、`screenshots`、`summaries` 在生产运行中不会写入；本文件描述的是 schema 与已实现 API，不代表该链路已上线。
+> 运行时状态：协调器已接线（`localAi.enabled` 时生效），`samples.project_id`、`screenshots`、`summaries` 由采集链路写入；摘要写入见 `createSummary`。
 
 ## 数据库结构（实际 DDL）
 
@@ -105,7 +105,7 @@ CREATE INDEX IF NOT EXISTS idx_summaries_project ON summaries(project_id);
 CREATE INDEX IF NOT EXISTS idx_summaries_time ON summaries(end_t DESC);
 ```
 
-> 表已建，但 `SqliteStore` 尚无写入摘要的方法，`CaptureCoordinator` 也从未调用 `AiService.generateSummary`——摘要链路尚未接线。
+> 摘要写入已实现：`CaptureCoordinator` 在 A→B 项目切换时调用 `AiService.generateSummary` 并 `createSummary` 落库；HUD 经 `latestSummary(projectId)` 显示最近一条。
 
 ### 不存在的表
 
@@ -126,6 +126,9 @@ CREATE INDEX IF NOT EXISTS idx_summaries_time ON summaries(end_t DESC);
 | `deleteProject(id)` | 软删 |
 | `attachScreenshot(sampleId, path, sizeBytes, width?, height?)` | 关联截图 |
 | `getScreenshots(sampleId)` | 截图路径与缩略图 |
+| `createSummary({ projectId, content, startT, endT, ... })` | 写入一条项目摘要（A→B 切换时生成） |
+| `latestSummary(projectId)` | 该项目最近一条摘要内容，无则 `null` |
+| `clearScreenshots()` | 删除全部截图记录 |
 | `cleanupScreenshotsBefore(date)` | 删除早于某日的截图记录 |
 | `close()` | 关闭连接 |
 
