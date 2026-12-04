@@ -179,32 +179,55 @@ console.log(`✅ 项目已创建: 文档处理(${projects.p1}), 写代码(${proj
 // 聚焦 notepad 并保持活跃
 console.log('\n[8/14] 聚焦 notepad 并保持活跃（90 秒）...')
 let focusSuccess = false
+let notepadWindowId = null
 try {
-  execSync(`powershell -NoProfile -File "${AGENT_DESKTOP}" focus --app-name "notepad"`, {
+  // 列出窗口找到 notepad
+  const windows = execSync(`powershell -NoProfile -File "${AGENT_DESKTOP}" list-windows`, {
+    encoding: 'utf8',
     timeout: 5000,
-    stdio: 'inherit',
     env: { ...process.env, AGENT_DESKTOP_HOME: agentDesktopHome }
   })
-  console.log('✅ notepad 已聚焦')
-  focusSuccess = true
+  const lines = windows.trim().split('\n')
+  for (const line of lines) {
+    if (line.toLowerCase().includes('notepad')) {
+      const match = line.match(/^(\d+)/)
+      if (match) {
+        notepadWindowId = match[1]
+        break
+      }
+    }
+  }
+  
+  if (notepadWindowId) {
+    execSync(`powershell -NoProfile -File "${AGENT_DESKTOP}" focus-window --window-id ${notepadWindowId}`, {
+      timeout: 5000,
+      stdio: 'inherit',
+      env: { ...process.env, AGENT_DESKTOP_HOME: agentDesktopHome }
+    })
+    console.log(`✅ notepad 已聚焦 (window-id: ${notepadWindowId})`)
+    focusSuccess = true
+  } else {
+    console.error('❌ 未找到 notepad 窗口')
+  }
 } catch (error) {
   console.error('❌ 聚焦 notepad 失败:', error.message)
-  console.error(`   命令: powershell -NoProfile -File "${AGENT_DESKTOP}" focus --app-name "notepad"`)
+  console.error(`   命令: list-windows -> focus-window --window-id <id>`)
 }
 
-if (focusSuccess) {
-  // 保持活跃：每 25 秒输入文字
+if (focusSuccess && notepadWindowId) {
+  // 保持活跃：每 25 秒点击标题栏或发送按键
   for (let i = 0; i < 4; i++) {
     await sleep(25000)
     try {
-      execSync(`powershell -NoProfile -File "${AGENT_DESKTOP}" type --text "测试 ${i + 1}\\n"`, {
+      // 尝试发送空格键保持活跃
+      execSync(`powershell -NoProfile -File "${AGENT_DESKTOP}" key --key space`, {
         timeout: 3000,
         stdio: 'inherit',
         env: { ...process.env, AGENT_DESKTOP_HOME: agentDesktopHome }
       })
-      console.log(`   ${(i + 1) * 25}s - 输入文字保持活跃`)
+      console.log(`   ${(i + 1) * 25}s - 发送按键保持活跃`)
     } catch {
-      console.log(`   ${(i + 1) * 25}s - 输入失败（继续）`)
+      console.log(`   ${(i + 1) * 25}s - 按键失败（继续）`)
     }
   }
 } else {
@@ -234,23 +257,35 @@ if (existsSync(shotsDir)) {
 // 切换到 Code/terminal
 console.log('\n[10/14] 切换到 Code/WindowsTerminal（60 秒）...')
 let switchSuccess = false
+let codeWindowId = null
 try {
-  try {
-    execSync(`powershell -NoProfile -File "${AGENT_DESKTOP}" focus --app-name "Code"`, {
+  // 列出窗口找到 Code 或 WindowsTerminal
+  const windows = execSync(`powershell -NoProfile -File "${AGENT_DESKTOP}" list-windows`, {
+    encoding: 'utf8',
+    timeout: 5000,
+    env: { ...process.env, AGENT_DESKTOP_HOME: agentDesktopHome }
+  })
+  const lines = windows.trim().split('\n')
+  for (const line of lines) {
+    if (line.toLowerCase().includes('code') || line.toLowerCase().includes('terminal')) {
+      const match = line.match(/^(\d+)/)
+      if (match) {
+        codeWindowId = match[1]
+        break
+      }
+    }
+  }
+  
+  if (codeWindowId) {
+    execSync(`powershell -NoProfile -File "${AGENT_DESKTOP}" focus-window --window-id ${codeWindowId}`, {
       timeout: 5000,
       stdio: 'inherit',
       env: { ...process.env, AGENT_DESKTOP_HOME: agentDesktopHome }
     })
-    console.log('✅ Code 已聚焦')
+    console.log(`✅ Code/Terminal 已聚焦 (window-id: ${codeWindowId})`)
     switchSuccess = true
-  } catch {
-    execSync(`powershell -NoProfile -File "${AGENT_DESKTOP}" focus --app-name "WindowsTerminal"`, {
-      timeout: 5000,
-      stdio: 'inherit',
-      env: { ...process.env, AGENT_DESKTOP_HOME: agentDesktopHome }
-    })
-    console.log('✅ WindowsTerminal 已聚焦')
-    switchSuccess = true
+  } else {
+    console.error('❌ 未找到 Code/Terminal 窗口')
   }
 } catch (error) {
   console.error('❌ 切换窗口失败:', error.message)
@@ -261,7 +296,7 @@ if (switchSuccess) {
   for (let i = 0; i < 2; i++) {
     await sleep(30000)
     try {
-      execSync(`powershell -NoProfile -File "${AGENT_DESKTOP}" type --text " "`, {
+      execSync(`powershell -NoProfile -File "${AGENT_DESKTOP}" key --key space`, {
         timeout: 3000,
         stdio: 'inherit',
         env: { ...process.env, AGENT_DESKTOP_HOME: agentDesktopHome }
