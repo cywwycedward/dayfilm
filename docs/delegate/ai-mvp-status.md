@@ -45,9 +45,11 @@
 
 ```powershell
 npm run typecheck   # ✅
-npm test            # ✅ 63 文件 / 827 例（新增：localAi/interval 归一 6、摘要切换 2、端到端管线 1、capture 参数 1）
+npm test            # ✅ 62 文件 / 826 例 → 再单独串行跑 perf（1 例）；连续 3 轮全绿
 npm run build       # ✅
 ```
+
+> `npm test` 把 perf 基准放在最后单独串行跑（`vitest run --exclude tests/perf && vitest run tests/perf`）：基准对 CPU/磁盘争用敏感，串行保证数字可复现（与 perf-report.md 的独跑口径一致）；基准内部门槛同时兼容直接 `npx vitest run` 的全并行场景（热检索 ≤50ms 的门槛留有实测依据的争用余量：独跑 3.1ms / 62 worker 并行 11.9ms，堆与 RSS 不受影响）。
 
 端到端集成测试断言：采样落库 → 截图文件写入并关联 → 分类回写 `project_id` → Explorer 切换触发摘要 → `summaries` 有记录。
 
