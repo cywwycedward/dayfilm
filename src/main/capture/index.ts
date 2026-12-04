@@ -25,6 +25,8 @@ export interface CapturePaths {
 export interface CaptureDeps {
   /** capture.ps1 的绝对路径 */
   script: string
+  /** 采样周期（毫秒），传给 capture.ps1 的 -IntervalMs */
+  intervalMs: number
   onSample(sample: Sample): void
   onStatus(status: CaptureStatus): void
   /** 可注入的 spawn，测试用；默认真实子进程 */
@@ -105,9 +107,19 @@ function defaultSchedule(fn: () => void, ms: number): () => void {
   return () => clearTimeout(timer)
 }
 
-/** 拉起脚本的参数。`-ParentPid` 让脚本在宿主消失后自行退出，不留孤儿。 */
-export function captureArgs(script: string, parentPid: number): string[] {
-  return ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-ParentPid', String(parentPid)]
+/** 拉起脚本的参数。`-ParentPid` 让脚本在宿主消失后自行退出，不留孤儿；`-IntervalMs` 控制采样周期。 */
+export function captureArgs(script: string, parentPid: number, intervalMs: number): string[] {
+  return [
+    '-NoProfile',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    script,
+    '-ParentPid',
+    String(parentPid),
+    '-IntervalMs',
+    String(intervalMs)
+  ]
 }
 
 /** `/T` 连子进程一起结束，`/F` 强制。 */
@@ -164,7 +176,7 @@ export function createCapture(deps: CaptureDeps): Capture {
     parseErrors = 0
     stderrTail = ''
     launchedAt = now()
-    const proc = spawnChild('powershell.exe', captureArgs(deps.script, process.pid))
+    const proc = spawnChild('powershell.exe', captureArgs(deps.script, process.pid, deps.intervalMs))
     child = proc
 
     const splitter = createLineSplitter((line) => {
