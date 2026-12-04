@@ -6,7 +6,10 @@ import { SqliteStore } from '../../../src/main/store/sqlite'
 import { createCoordinator } from '../../../src/main/coordinator/factory'
 import type { Sample } from '../../../src/shared/types'
 
-// 与 tests/main/coordinator.test.ts 相同的 mock 口径：原生模块与 OpenAI 全用假实现
+// 与 tests/main/coordinator.test.ts 相同的 mock 口径：原生模块与网络请求全用假实现。
+// fetch mock 的请求/响应形态与真实 Ollama 实测一致：
+// - systemone: answers.project.{choice, confidence}
+// - chat: choices[0].message.content（thinking 模型的空 content 由客户端回退原生 /api/chat）
 vi.mock('screenshot-desktop', () => ({
   default: vi.fn(async () => {
     const sharp = (await import('sharp')).default
@@ -25,22 +28,54 @@ vi.mock('active-win', () => ({
   default: vi.fn(async () => ({ bounds: { x: 100, y: 100, width: 800, height: 600 } }))
 }))
 
-vi.mock('openai', () => {
-  const MockOpenAI = vi.fn(function(this: any) {
-    this.models = { list: vi.fn().mockResolvedValue({ data: [] }) }
-    this.chat = {
-      completions: {
-        create: vi.fn(async ({ messages }: { messages: unknown }) => {
-          const text = JSON.stringify(messages)
-          const content = /进程：Explorer/.test(text) ? '0' : '1'
-          return { choices: [{ message: { content } }] }
+vi.stubGlobal(
+  'fetch',
+  vi.fn(async (url: string | URL | Request, options?: RequestInit) => {
+    const urlStr = typeof url === 'string' ? url : url instanceof URL ? url.toString() : url.url
+    const body = options?.body ? (JSON.parse(options.body as string) as Record<string, unknown>) : {}
+
+    // DecisionClient: /v1/systemone（真实响应形态）
+    if (urlStr.includes('/v1/systemone')) {
+      const state = JSON.parse(String(body.state)) as { exe: string }
+      const choice = state.exe === 'Explorer' ? '2' : '1' // 项目 2 不存在时按名称/ID 兜底
+      const criteria = (body.questions as { project: { criteria: Record<string, string> } }).project.criteria
+      // 真实模型返回 criteria 键；Explorer 用不存在的键模拟“未命中”
+      const picked = criteria[choice] ? choice : '9'
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          answers: { project: { type: 'choice', choice: picked, confidence: picked === '9' ? 0.1 : 0.95 } }
         })
-      }
+      } as Response
     }
-    return this
+
+    // SummaryClient: /v1/chat/completions（真实响应形态，content 直接可读）
+    if (urlStr.includes('/v1/chat/completions')) {
+      const prompt = String(
+        (body.messages as Array<{ content: Array<{ text?: string }> | string }>)[0]?.content
+      )
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: `总结：${prompt.slice(0, 30)}` } }]
+        })
+      } as Response
+    }
+
+    // SummaryClient 原生回退：/api/chat
+    if (urlStr.includes('/api/chat')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ message: { content: 'native summary' } })
+      } as Response
+    }
+
+    throw new Error(`Unmocked fetch: ${urlStr}`)
   })
-  return { default: MockOpenAI }
-})
+)
 
 describe('AI Pipeline Integration', () => {
   let tempDir: string
@@ -133,10 +168,24 @@ describe('AI Pipeline Integration', () => {
   })
 
   it('完整链路：采样→截图→分类→切换→摘要→LiveState 口径的读取', async () => {
-    // 与 main/index.ts 同一工厂接线的真实组件链（只有原生模块与 Ollama 是 mock）
+    // 与 main/index.ts 同一工厂接线的真实组件链（只有原生模块与两个 Ollama 接口是 mock）
     const coordinator = createCoordinator({
       userData: tempDir,
-      localAi: { enabled: true, baseUrl: 'http://127.0.0.1:11434/v1', classifyModel: 'mock', summaryModel: 'mock', timeoutMs: 30_000, summaryWindowMin: 15, keepAliveSec: 0 },
+      localAi: {
+        enabled: true,
+        classify: {
+          baseUrl: 'http://127.0.0.1:11434',
+          model: 'd1-omni:600m',
+          timeoutMs: 60_000,
+          minConfidence: 0.5
+        },
+        summarize: {
+          baseUrl: 'http://127.0.0.1:11434/v1',
+          model: 'qwen3-vl:2b',
+          timeoutMs: 120_000,
+          summaryWindowMin: 15
+        }
+      },
       store
     })
     expect(coordinator).not.toBeNull()
@@ -164,5 +213,52 @@ describe('AI Pipeline Integration', () => {
       expect(store.latestSummary(1)).not.toBeNull()
     })
     coordinator.stop()
+  })
+
+  it('双模型配置缺一不接线（返回 null）', () => {
+    const noSummary = createCoordinator({
+      userData: tempDir,
+      localAi: {
+        enabled: true,
+        classify: {
+          baseUrl: 'http://127.0.0.1:11434',
+          model: 'd1-omni:600m',
+          timeoutMs: 60_000,
+          minConfidence: 0.5
+        },
+        summarize: {
+          baseUrl: 'http://127.0.0.1:11434/v1',
+          model: '',
+          timeoutMs: 120_000,
+          summaryWindowMin: 15
+        }
+      },
+      store
+    })
+    expect(noSummary).toBeNull()
+  })
+
+  it('非 loopback 基址在客户端构造时被拒（抛错，由 main 捕获停用）', () => {
+    expect(() =>
+      createCoordinator({
+        userData: tempDir,
+        localAi: {
+          enabled: true,
+          classify: {
+            baseUrl: 'https://evil.example.com',
+            model: 'd1-omni:600m',
+            timeoutMs: 60_000,
+            minConfidence: 0.5
+          },
+          summarize: {
+            baseUrl: 'http://127.0.0.1:11434/v1',
+            model: 'qwen3-vl:2b',
+            timeoutMs: 120_000,
+            summaryWindowMin: 15
+          }
+        },
+        store
+      })
+    ).toThrow(/loopback/)
   })
 })

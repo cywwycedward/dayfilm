@@ -88,7 +88,8 @@ describe('CaptureCoordinator', () => {
         { id: 1, name: 'Test Project', description: 'Test' }
       ],
       classificationEnabled: false, // 默认关闭分类
-      summaryWindowMs: 15 * 60_000
+      summaryWindowMs: 15 * 60_000,
+      minConfidence: 0.5
     })
   })
 
@@ -183,7 +184,8 @@ describe('CaptureCoordinator', () => {
         { id: 1, name: 'Test Project', description: 'Test' }
       ],
       classificationEnabled: true,
-      summaryWindowMs: 15 * 60_000
+      summaryWindowMs: 15 * 60_000,
+      minConfidence: 0.5
     })
 
     const sample: Sample = {
@@ -223,7 +225,8 @@ describe('CaptureCoordinator', () => {
         { id: 1, name: 'Test Project', description: 'Test' }
       ],
       classificationEnabled: true,
-      summaryWindowMs: 15 * 60_000
+      summaryWindowMs: 15 * 60_000,
+      minConfidence: 0.5
     })
 
     const sample: Sample = {
@@ -280,7 +283,8 @@ describe('CaptureCoordinator', () => {
         { id: 2, name: 'Other', description: 'Other' }
       ],
       classificationEnabled: true,
-      summaryWindowMs: 15 * 60_000
+      summaryWindowMs: 15 * 60_000,
+      minConfidence: 0.5
     })
 
     // 项目 1 的连续段（>1 分钟），然后切到 Explorer（不属于任何项目）
@@ -309,7 +313,8 @@ describe('CaptureCoordinator', () => {
         { id: 1, name: 'Test Project', description: 'Test' }
       ],
       classificationEnabled: true,
-      summaryWindowMs: 15 * 60_000
+      summaryWindowMs: 15 * 60_000,
+      minConfidence: 0.5
     })
 
     await coordinator.handleSample('2026-11-30', { t: 100_000, exe: 'Code', title: 'a.ts', idleMs: 0 })
@@ -318,5 +323,33 @@ describe('CaptureCoordinator', () => {
     // 让异步队列跑完：短段只生成分类，不生成摘要
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect(store.latestSummary(1)).toBeNull()
+  })
+
+  test('置信度低于 minConfidence 时不落 project_id', async () => {
+    const lowConfidenceClient = {
+      classify: vi.fn(async () => ({ projectId: 1, confidence: 0.2, latencyMs: 100 })),
+      prewarm: vi.fn(async () => true)
+    } as any
+    coordinator = new CaptureCoordinator({
+      screenshotService,
+      decisionClient: lowConfidenceClient,
+      summaryClient,
+      store,
+      getProjects: () => [
+        { id: 1, name: 'Test Project', description: 'Test' }
+      ],
+      classificationEnabled: true,
+      summaryWindowMs: 15 * 60_000,
+      minConfidence: 0.5
+    })
+
+    await coordinator.handleSample('2026-11-30', { t: 100_000, exe: 'Code', title: 'a.ts', idleMs: 0 })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    const stored = store.readDaySamples('2026-11-30')
+    expect(stored).toHaveLength(1)
+    expect(stored[0].projectId).toBeNull()
+    // 模型调用本身成功（不落项目≠失败）
+    expect(store.aiStatsSince(0).classify).toMatchObject({ count: 1, success: 1 })
   })
 })
