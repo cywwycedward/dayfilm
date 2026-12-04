@@ -31,26 +31,34 @@ export interface AiSettings {
   apiKey: string
 }
 
-/**
- * 本地项目 AI（Ollama 分类与摘要）。只允许 loopback 地址，白名单在
- * `src/main/settings` 里执行（不止 AiService）。
- * v5.1: 分类（Decision）与摘要（Vision Chat）拆分为两个模型、两套接口。
- */
-export interface LocalAiSettings {
-  /** 启用后采集协调器才会接线并发出请求 */
-  enabled: boolean
+/** 单个模型的本地配置：分类与摘要各一份，两套接口互不影响。 */
+export interface LocalAiModelSettings {
   /** 只接受 loopback（localhost / 127.0.0.1 / [::1]）的 http(s) 地址；空串表示未配置 */
   baseUrl: string
-  /** 分类模型（Decision/System One），例如 d1-omni:600m；空串表示未配置 */
-  classifyModel: string
-  /** 摘要模型（Vision Chat），例如 qwen3-vl:2b；空串表示未配置 */
-  summaryModel: string
+  /** Ollama 模型名；空串表示未配置 */
+  model: string
   /** 单次请求超时（毫秒），夹到 5s–120s */
   timeoutMs: number
-  /** 摘要回看窗口（分钟）：10 / 15 / 20 */
-  summaryWindowMin: number
-  /** keep_alive 时长（秒），-1 表示常驻；0 表示用完立即卸载 */
-  keepAliveSec: number
+}
+
+/**
+ * 本地项目 AI（v5.1 双模型）：分类（Decision/System One）与摘要（Vision Chat）
+ * 是两个模型、两套接口，分别配置。旧扁平字段（baseUrl/model/timeoutMs 与
+ * classifyModel/summaryModel/keepAliveSec）在 normalizeLocalAi 里迁移，不丢失。
+ */
+export interface LocalAiSettings {
+  /** 启用后采集协调器才会接线并发出请求；模型不可用时显示降级，不隐藏开关 */
+  enabled: boolean
+  /** 分类：Decision / System One 接口（POST /v1/systemone） */
+  classify: LocalAiModelSettings & {
+    /** 分类置信度低于此值时不落 project_id（0..1） */
+    minConfidence: number
+  }
+  /** 摘要：Vision Chat 接口（优先 /v1/chat/completions，空响应回退原生 /api/chat） */
+  summarize: LocalAiModelSettings & {
+    /** 摘要回看窗口（分钟）：10 / 15 / 20 */
+    summaryWindowMin: number
+  }
 }
 
 /** 放映音效：模式与音量。 */
@@ -96,7 +104,21 @@ export const DEFAULT_SETTINGS: Settings = {
   autoExtraUnderSec: 0,
   sound: { mode: 'projector', volume: 0.35 },
   ai: { enabled: false, baseUrl: '', model: '', apiKey: '' },
-  localAi: { enabled: false, baseUrl: 'http://127.0.0.1:11434/v1', classifyModel: '', summaryModel: '', timeoutMs: 30_000, summaryWindowMin: 15, keepAliveSec: -1 },
+  localAi: {
+    enabled: true,
+    classify: {
+      baseUrl: 'http://127.0.0.1:11434',
+      model: 'd1-omni:600m',
+      timeoutMs: 60_000,
+      minConfidence: 0.5
+    },
+    summarize: {
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      model: 'qwen3-vl:2b',
+      timeoutMs: 120_000,
+      summaryWindowMin: 15
+    }
+  },
   sampleIntervalSec: 5
 }
 
@@ -119,14 +141,6 @@ export const SUMMARY_WINDOW_OPTIONS: readonly { value: number; label: string }[]
   { value: 10, label: '10 分钟' },
   { value: 15, label: '15 分钟' },
   { value: 20, label: '20 分钟' }
-] as const
-
-/** keep_alive 配置：模型保持加载的时间（秒），-1 表示常驻直到手动卸载。 */
-export const KEEP_ALIVE_OPTIONS: readonly { value: number; label: string }[] = [
-  { value: -1, label: '常驻（推荐）' },
-  { value: 300, label: '5 分钟' },
-  { value: 600, label: '10 分钟' },
-  { value: 0, label: '用完即卸载' }
 ] as const
 
 export const RETENTION_OPTIONS: readonly { value: number; label: string }[] = [

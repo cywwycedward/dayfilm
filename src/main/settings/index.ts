@@ -8,6 +8,7 @@ import {
   SUMMARY_WINDOW_OPTIONS,
   type AiSettings,
   type HudSettings,
+  type LocalAiModelSettings,
   type LocalAiSettings,
   type ProjectRule,
   type Settings,
@@ -172,33 +173,85 @@ function normalizeAi(value: unknown, base: AiSettings): AiSettings | null {
 }
 
 /**
- * 本地项目 AI：baseUrl 非空时必须同时满足 http(s) 与 loopback，否则回落到上一份合法值；
- * timeoutMs 夹到 5s–120s。
+ * 本地项目 AI（v5.1 双模型）：baseUrl 非空时必须同时满足 http(s) 与 loopback；
+ * timeoutMs 夹到 5s–120s；minConfidence 夹到 0–1。
+ * 旧扁平字段迁移：
+ * - v5 单模型 { baseUrl, model, timeoutMs, summaryWindowMin } → summarize（旧值通常是 chat 模型）；
+ * - v5.1 早期扁平 { classifyModel, summaryModel, keepAliveSec } → 分别并入 classify/summarize（keepAliveSec 废弃）。
+ * 嵌套块（classify/summarize）存在时逐字段覆盖迁移结果，旧值不丢失。
  */
 function normalizeLocalAi(value: unknown, base: LocalAiSettings): LocalAiSettings | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
+
+  // 旧扁平字段（存在时作为迁移基值）
+  const legacyBaseUrl = normalizeLine(record.baseUrl, MAX_BASE_URL, '')
+  const legacyModel = normalizeLine(record.model, MAX_MODEL, '')
+  const legacyClassifyModel = normalizeLine(record.classifyModel, MAX_MODEL, '')
+  const legacySummaryModel = normalizeLine(record.summaryModel, MAX_MODEL, '')
+  const legacyTimeout =
+    typeof record.timeoutMs === 'number' && Number.isFinite(record.timeoutMs)
+      ? Math.round(Math.min(MAX_AI_TIMEOUT_MS, Math.max(MIN_AI_TIMEOUT_MS, record.timeoutMs)))
+      : null
+  const legacyWindow =
+    typeof record.summaryWindowMin === 'number' && SUMMARY_WINDOW_VALUES.includes(record.summaryWindowMin)
+      ? record.summaryWindowMin
+      : null
+
+  const sharedUrl = legacyBaseUrl.length > 0 ? legacyBaseUrl : ''
+  const classifyBase: LocalAiModelSettings = {
+    baseUrl: sharedUrl || base.classify.baseUrl,
+    model: legacyClassifyModel || base.classify.model,
+    timeoutMs: legacyTimeout ?? base.classify.timeoutMs
+  }
+  const summarizeBase: LocalAiModelSettings = {
+    baseUrl: sharedUrl || base.summarize.baseUrl,
+    model: legacySummaryModel || legacyModel || base.summarize.model,
+    timeoutMs: legacyTimeout ?? base.summarize.timeoutMs
+  }
+
+  const classify = normalizeModelSettings(record.classify, classifyBase)
+  const summarize = normalizeModelSettings(record.summarize, summarizeBase)
+
+  const classifyRecord =
+    typeof record.classify === 'object' && record.classify !== null && !Array.isArray(record.classify)
+      ? (record.classify as Record<string, unknown>)
+      : null
+  const summarizeRecord =
+    typeof record.summarize === 'object' && record.summarize !== null && !Array.isArray(record.summarize)
+      ? (record.summarize as Record<string, unknown>)
+      : null
+
+  const minConfidence =
+    typeof classifyRecord?.minConfidence === 'number' && Number.isFinite(classifyRecord.minConfidence)
+      ? Math.min(1, Math.max(0, classifyRecord.minConfidence))
+      : base.classify.minConfidence
+  const summaryWindowMin =
+    typeof summarizeRecord?.summaryWindowMin === 'number' && SUMMARY_WINDOW_VALUES.includes(summarizeRecord.summaryWindowMin)
+      ? summarizeRecord.summaryWindowMin
+      : (legacyWindow ?? base.summarize.summaryWindowMin)
+
+  return {
+    enabled: normalizeBool(record.enabled, base.enabled),
+    classify: { ...classify, minConfidence },
+    summarize: { ...summarize, summaryWindowMin }
+  }
+}
+
+/** 单个模型的配置块：loopback 白名单、模型名单行化、超时夹紧；不是对象时回落。 */
+function normalizeModelSettings(value: unknown, base: LocalAiModelSettings): LocalAiModelSettings {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { ...base }
+  const record = value as Record<string, unknown>
   const rawUrl = normalizeLine(record.baseUrl, MAX_BASE_URL, base.baseUrl)
   const baseUrl = rawUrl.length === 0 || (HTTP_URL.test(rawUrl) && isLoopbackUrl(rawUrl)) ? rawUrl : base.baseUrl
-  const timeout =
+  const timeoutMs =
     typeof record.timeoutMs === 'number' && Number.isFinite(record.timeoutMs)
       ? Math.round(Math.min(MAX_AI_TIMEOUT_MS, Math.max(MIN_AI_TIMEOUT_MS, record.timeoutMs)))
       : base.timeoutMs
-  const keepAlive =
-    typeof record.keepAliveSec === 'number' && Number.isFinite(record.keepAliveSec)
-      ? Math.max(-1, Math.round(record.keepAliveSec))
-      : base.keepAliveSec
   return {
-    enabled: normalizeBool(record.enabled, base.enabled),
     baseUrl,
-    classifyModel: normalizeLine(record.classifyModel, MAX_MODEL, base.classifyModel),
-    summaryModel: normalizeLine(record.summaryModel, MAX_MODEL, base.summaryModel),
-    timeoutMs: timeout,
-    summaryWindowMin:
-      typeof record.summaryWindowMin === 'number' && SUMMARY_WINDOW_VALUES.includes(record.summaryWindowMin)
-        ? record.summaryWindowMin
-        : base.summaryWindowMin,
-    keepAliveSec: keepAlive
+    model: normalizeLine(record.model, MAX_MODEL, base.model),
+    timeoutMs
   }
 }
 

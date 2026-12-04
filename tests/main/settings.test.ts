@@ -361,58 +361,137 @@ describe('ai 归一（v3）', () => {
   })
 })
 
-describe('localAi 归一（v5）', () => {
-  it('默认关闭，基址是 loopback 的 Ollama 地址', () => {
+describe('localAi 归一（v5.1 双模型）', () => {
+  it('默认启用，分类 d1-omni 决策接口 + 摘要 qwen3-vl 聊天接口', () => {
     expect(normalizeSettings({}).localAi).toEqual({
-      enabled: false,
-      baseUrl: 'http://127.0.0.1:11434/v1',
-      model: '',
-      timeoutMs: 30_000,
-      summaryWindowMin: 15
+      enabled: true,
+      classify: {
+        baseUrl: 'http://127.0.0.1:11434',
+        model: 'd1-omni:600m',
+        timeoutMs: 60_000,
+        minConfidence: 0.5
+      },
+      summarize: {
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        model: 'qwen3-vl:2b',
+        timeoutMs: 120_000,
+        summaryWindowMin: 15
+      }
     })
   })
 
-  it('baseUrl 只接受 loopback http(s)，其它一律回落上一份', () => {
-    for (const url of ['http://127.0.0.1:11434/v1', 'http://localhost:11434/v1', 'http://[::1]:11434/v1', '']) {
-      expect(normalizeSettings({ localAi: { baseUrl: url } }).localAi.baseUrl, url).toBe(url)
+  it('两个块各字 baseUrl 只接受 loopback http(s)，其它一律回落上一份', () => {
+    for (const url of ['http://127.0.0.1:11434', 'http://localhost:11434/v1', 'http://[::1]:11434/v1', '']) {
+      expect(normalizeSettings({ localAi: { classify: { baseUrl: url } } }).localAi.classify.baseUrl, url).toBe(url)
     }
-    for (const url of ['https://api.openai.com/v1', 'http://192.168.1.10:11434/v1', 'ftp://127.0.0.1/x', 'not a url']) {
-      expect(normalizeSettings({ localAi: { baseUrl: url } }).localAi.baseUrl, url).toBe(
-        DEFAULT_SETTINGS.localAi.baseUrl
+    for (const url of ['https://api.openai.com/v1', 'http://192.168.1.10:11434/v1', 'not a url']) {
+      expect(normalizeSettings({ localAi: { classify: { baseUrl: url } } }).localAi.classify.baseUrl, url).toBe(
+        DEFAULT_SETTINGS.localAi.classify.baseUrl
+      )
+      expect(normalizeSettings({ localAi: { summarize: { baseUrl: url } } }).localAi.summarize.baseUrl, url).toBe(
+        DEFAULT_SETTINGS.localAi.summarize.baseUrl
       )
     }
     // update 也同口径：非法值保留上一份
     const store = new SettingsStore(tempRoot())
-    store.update({ localAi: { baseUrl: 'http://localhost:11434/v1' } })
-    expect(store.update({ localAi: { baseUrl: 'https://api.openai.com/v1' } }).localAi.baseUrl).toBe(
+    store.update({ localAi: { summarize: { baseUrl: 'http://localhost:11434/v1' } } })
+    expect(store.update({ localAi: { summarize: { baseUrl: 'https://api.openai.com/v1' } } }).localAi.summarize.baseUrl).toBe(
       'http://localhost:11434/v1'
     )
   })
 
-  it('timeoutMs 夹到 5s–120s，坏值回落上一份', () => {
-    expect(normalizeSettings({ localAi: { timeoutMs: 1_000 } }).localAi.timeoutMs).toBe(5_000)
-    expect(normalizeSettings({ localAi: { timeoutMs: 60_000 } }).localAi.timeoutMs).toBe(60_000)
-    expect(normalizeSettings({ localAi: { timeoutMs: 999_999 } }).localAi.timeoutMs).toBe(120_000)
-    expect(normalizeSettings({ localAi: { timeoutMs: '30' } }).localAi.timeoutMs).toBe(30_000)
-    expect(normalizeSettings({ localAi: { timeoutMs: Number.NaN } }).localAi.timeoutMs).toBe(30_000)
+  it('两个块各自夹紧 timeoutMs（5s–120s），坏值回落', () => {
+    expect(normalizeSettings({ localAi: { classify: { timeoutMs: 1_000 } } }).localAi.classify.timeoutMs).toBe(5_000)
+    expect(normalizeSettings({ localAi: { classify: { timeoutMs: 999_999 } } }).localAi.classify.timeoutMs).toBe(120_000)
+    expect(normalizeSettings({ localAi: { summarize: { timeoutMs: 240_000 } } }).localAi.summarize.timeoutMs).toBe(120_000)
+    expect(normalizeSettings({ localAi: { summarize: { timeoutMs: '30' } } }).localAi.summarize.timeoutMs).toBe(
+      DEFAULT_SETTINGS.localAi.summarize.timeoutMs
+    )
   })
 
-  it('classifyModel/summaryModel 去控制字符、截断；enabled 用 Boolean()', () => {
-    expect(normalizeSettings({ localAi: { classifyModel: ' d1-omni:600m ' } }).localAi.classifyModel).toBe('d1-omni:600m')
-    expect(normalizeSettings({ localAi: { summaryModel: ' qwen3-vl:2b ' } }).localAi.summaryModel).toBe('qwen3-vl:2b')
+  it('model 去控制字符、截断；enabled 用 Boolean()；非对象整体回落', () => {
+    expect(normalizeSettings({ localAi: { classify: { model: ' d1-omni:600m ' } } }).localAi.classify.model).toBe('d1-omni:600m')
+    expect(normalizeSettings({ localAi: { summarize: { model: ' qwen3-vl:2b ' } } }).localAi.summarize.model).toBe('qwen3-vl:2b')
     expect(normalizeSettings({ localAi: { enabled: 'yes' } }).localAi.enabled).toBe(true)
+    expect(normalizeSettings({ localAi: { enabled: 0 } }).localAi.enabled).toBe(false)
     expect(normalizeSettings({ localAi: 'off' }).localAi).toEqual(DEFAULT_SETTINGS.localAi)
+  })
+
+  it('minConfidence 夹到 0..1，坏值回落默认', () => {
+    expect(normalizeSettings({ localAi: { classify: { minConfidence: 0.7 } } }).localAi.classify.minConfidence).toBe(0.7)
+    expect(normalizeSettings({ localAi: { classify: { minConfidence: 2 } } }).localAi.classify.minConfidence).toBe(1)
+    expect(normalizeSettings({ localAi: { classify: { minConfidence: -1 } } }).localAi.classify.minConfidence).toBe(0)
+    expect(normalizeSettings({ localAi: { classify: { minConfidence: 'x' } } }).localAi.classify.minConfidence).toBe(
+      DEFAULT_SETTINGS.localAi.classify.minConfidence
+    )
   })
 
   it('summaryWindowMin 只接受 10 / 15 / 20，默认 15', () => {
     for (const value of [10, 15, 20]) {
-      expect(normalizeSettings({ localAi: { summaryWindowMin: value } }).localAi.summaryWindowMin).toBe(value)
+      expect(normalizeSettings({ localAi: { summarize: { summaryWindowMin: value } } }).localAi.summarize.summaryWindowMin).toBe(value)
     }
     for (const value of [5, 30, '15', null, Number.NaN]) {
-      expect(normalizeSettings({ localAi: { summaryWindowMin: value } }).localAi.summaryWindowMin, String(value)).toBe(
-        DEFAULT_SETTINGS.localAi.summaryWindowMin
-      )
+      expect(
+        normalizeSettings({ localAi: { summarize: { summaryWindowMin: value } } }).localAi.summarize.summaryWindowMin,
+        String(value)
+      ).toBe(DEFAULT_SETTINGS.localAi.summarize.summaryWindowMin)
     }
+  })
+
+  it('旧扁平字段（v5 单模型）迁移到 summarize，enabled 保留', () => {
+    const migrated = normalizeSettings({
+      localAi: {
+        enabled: false,
+        baseUrl: 'http://localhost:11434/v1',
+        model: 'qwen2.5vl:7b',
+        timeoutMs: 45_000,
+        summaryWindowMin: 20
+      }
+    }).localAi
+    expect(migrated.enabled).toBe(false)
+    expect(migrated.summarize).toEqual({
+      baseUrl: 'http://localhost:11434/v1',
+      model: 'qwen2.5vl:7b',
+      timeoutMs: 45_000,
+      summaryWindowMin: 20
+    })
+    // classify 用默认决策模型，但共享基址与超时（旧配置里只有一个地址/超时）
+    expect(migrated.classify).toEqual({
+      baseUrl: 'http://localhost:11434/v1',
+      model: DEFAULT_SETTINGS.localAi.classify.model,
+      timeoutMs: 45_000,
+      minConfidence: DEFAULT_SETTINGS.localAi.classify.minConfidence
+    })
+  })
+
+  it('早期扁平字段 classifyModel/summaryModel 并入对应块，keepAliveSec 废弃', () => {
+    const migrated = normalizeSettings({
+      localAi: {
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        classifyModel: 'd1-omni:600m',
+        summaryModel: 'qwen3-vl:2b',
+        keepAliveSec: 600
+      }
+    }).localAi
+    expect(migrated.classify.model).toBe('d1-omni:600m')
+    expect(migrated.summarize.model).toBe('qwen3-vl:2b')
+    // 共享基址同时落到两个块（classify 端点在客户端内部补 /v1/systemone）
+    expect(migrated.classify.baseUrl).toBe('http://127.0.0.1:11434/v1')
+    expect(migrated.summarize.baseUrl).toBe('http://127.0.0.1:11434/v1')
+    expect(migrated).not.toHaveProperty('keepAliveSec')
+  })
+
+  it('嵌套块优先于旧扁平字段，且旧字段不丢（嵌套缺失时回退）', () => {
+    const migrated = normalizeSettings({
+      localAi: {
+        baseUrl: 'http://localhost:11434/v1',
+        model: 'legacy-model',
+        classify: { model: 'd1-omni:600m' }
+      }
+    }).localAi
+    expect(migrated.classify.model).toBe('d1-omni:600m')
+    expect(migrated.summarize.model).toBe('legacy-model')
+    expect(migrated.classify.baseUrl).toBe('http://localhost:11434/v1')
   })
 })
 
