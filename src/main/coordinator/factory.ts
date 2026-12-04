@@ -20,9 +20,11 @@ export interface CoordinatorFactoryOptions {
 
 export function createCoordinator(options: CoordinatorFactoryOptions): CaptureCoordinator | null {
   const local = options.localAi
+  if (!local.enabled) return null
+  
   const classify = local.classify
   const summarize = local.summarize
-  if (!local.enabled || !classify.baseUrl || !classify.model || !summarize.baseUrl || !summarize.model) return null
+  if (!classify.baseUrl || !classify.model || !summarize.baseUrl || !summarize.model) return null
 
   const decisionClient = new DecisionClient({
     baseUrl: classify.baseUrl,
