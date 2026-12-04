@@ -6,6 +6,16 @@ directories:
   buildResources: build
   output: dist
 
+# 原生模块（.node / libvips）无法从 asar 内加载，必须解包到 app.asar.unpacked。
+asarUnpack:
+  - '**/node_modules/better-sqlite3/**'
+  - '**/node_modules/active-win/**'
+  - '**/node_modules/sharp/**'
+
+# 三个原生依赖都发布 N-API 预编译产物（ABI 稳定，与 Electron 版本无关），
+# 不需要 @electron/rebuild；且本机无 Python/VS 工具链，默认 rebuild 会失败。
+npmRebuild: false
+
 # 入包内容只有 electron-vite 产物与 package.json；源码、测试、文档、脚本、sourcemap 一律不进 asar。
 files:
   - out/**
