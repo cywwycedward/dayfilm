@@ -14,6 +14,7 @@ import {
   BUILTIN_REDACT_TERMS,
   DEFAULT_SETTINGS,
   RETENTION_OPTIONS,
+  SAMPLE_INTERVAL_OPTIONS,
   type Settings
 } from '../../shared/settings'
 import { createSource, type DayfilmSource } from './data'
@@ -258,6 +259,7 @@ interface Ui {
   settingsPane: HTMLElement
   navCountProjects: HTMLElement
   retention: HTMLElement
+  interval: HTMLElement
   termChips: HTMLElement
   termForm: HTMLFormElement
   termInput: HTMLInputElement
@@ -345,6 +347,14 @@ interface Ui {
   aiProbe: HTMLButtonElement
   aiKeyClear: HTMLButtonElement
   aiStatus: HTMLElement
+  localAiEnabled: HTMLInputElement
+  localAiBaseUrl: HTMLInputElement
+  localAiModel: HTMLInputElement
+  localAiSave: HTMLButtonElement
+  localAiProbe: HTMLButtonElement
+  localAiStatus: HTMLElement
+  shotStats: HTMLElement
+  clearShots: HTMLButtonElement
 }
 
 let state!: State
@@ -369,6 +379,7 @@ let compareResult: CompareResult | null = null
 let compareRenderToken = 0
 let dateSelect: SelectHandle | null = null
 let retentionSelect: SelectHandle | null = null
+let intervalSelect: SelectHandle | null = null
 let autoExtraSelect: SelectHandle | null = null
 let windowMaximized = false
 
@@ -509,6 +520,7 @@ function collect(root: HTMLElement): Ui {
     settingsPane: pick<HTMLElement>('settingsPane'),
     navCountProjects: pick<HTMLElement>('navCountProjects'),
     retention: pick<HTMLElement>('settingRetention'),
+    interval: pick<HTMLElement>('settingInterval'),
     termChips: pick<HTMLElement>('termChips'),
     termForm: pick<HTMLFormElement>('termForm'),
     termInput: pick<HTMLInputElement>('termInput'),
@@ -595,7 +607,15 @@ function collect(root: HTMLElement): Ui {
     aiSave: pick<HTMLButtonElement>('aiSave'),
     aiProbe: pick<HTMLButtonElement>('aiProbe'),
     aiKeyClear: pick<HTMLButtonElement>('aiKeyClear'),
-    aiStatus: pick<HTMLElement>('aiStatus')
+    aiStatus: pick<HTMLElement>('aiStatus'),
+    localAiEnabled: pick<HTMLInputElement>('localAiEnabled'),
+    localAiBaseUrl: pick<HTMLInputElement>('localAiBaseUrl'),
+    localAiModel: pick<HTMLInputElement>('localAiModel'),
+    localAiSave: pick<HTMLButtonElement>('localAiSave'),
+    localAiProbe: pick<HTMLButtonElement>('localAiProbe'),
+    localAiStatus: pick<HTMLElement>('localAiStatus'),
+    shotStats: pick<HTMLElement>('shotStats'),
+    clearShots: pick<HTMLButtonElement>('clearShots')
   }
 }
 
@@ -1790,6 +1810,7 @@ function renderSettingsStatic(): void {
 function renderSettings(): void {
   const settings = state.settings
   retentionSelect?.setValue(String(settings.retentionDays))
+  intervalSelect?.setValue(String(settings.sampleIntervalSec))
   autoExtraSelect?.setValue(String(settings.autoExtraUnderSec))
   const mode = settings.sound?.mode ?? 'projector'
   ui.soundModeProjector.classList.toggle('is-active', mode === 'projector')
@@ -1816,6 +1837,7 @@ function renderSettings(): void {
   ui.termChips.replaceChildren(...chips)
   void loadProjects()
   renderAiSettings()
+  renderLocalAiSettings()
   renderSettingsSection()
   // 导航上只写数量：有几条项目，扫一眼就知道状态
   ui.navCountProjects.textContent = state.projects.length > 0 ? String(state.projects.length) : ''
@@ -2925,6 +2947,80 @@ async function probeAi(): Promise<void> {
   }
 }
 
+/* 本地项目 AI（v5） ------------------------------------------------------ */
+
+function renderLocalAiSettings(): void {
+  const local = state.settings.localAi
+  ui.localAiEnabled.checked = local.enabled
+  if (document.activeElement !== ui.localAiBaseUrl) ui.localAiBaseUrl.value = local.baseUrl
+  if (document.activeElement !== ui.localAiModel) ui.localAiModel.value = local.model
+  const configured = local.baseUrl.trim().length > 0 && local.model.trim().length > 0
+  ui.localAiProbe.disabled = !configured
+  if (!local.enabled) ui.localAiStatus.textContent = '已关闭：不会截图也不会调用模型。'
+  else if (!configured) ui.localAiStatus.textContent = '填好本机 Ollama 地址与模型名后才会工作。'
+  else ui.localAiStatus.textContent = ''
+}
+
+async function saveLocalAi(): Promise<void> {
+  const next = {
+    enabled: ui.localAiEnabled.checked,
+    baseUrl: ui.localAiBaseUrl.value.trim(),
+    model: ui.localAiModel.value.trim()
+  }
+  const saved = await applySettings({ localAi: { ...state.settings.localAi, ...next } })
+  if (saved) renderLocalAiSettings()
+}
+
+async function probeLocalAiConnection(): Promise<void> {
+  ui.localAiProbe.disabled = true
+  ui.localAiStatus.textContent = '正在连接…'
+  try {
+    const result = await state.source.localAiProbe({
+      baseUrl: ui.localAiBaseUrl.value.trim(),
+      model: ui.localAiModel.value.trim(),
+      timeoutMs: state.settings.localAi.timeoutMs
+    })
+    ui.localAiStatus.textContent = result.ok ? result.detail : `连接失败：${result.detail}`
+  } catch (error) {
+    ui.localAiStatus.textContent = `连接失败：${messageOf(error)}`
+  } finally {
+    ui.localAiProbe.disabled = false
+  }
+}
+
+/* 截图存储（v5） ------------------------------------------------------ */
+
+async function renderShotStats(): Promise<void> {
+  try {
+    const stats = await state.source.screenshotStats()
+    ui.shotStats.textContent =
+      stats.files === 0 ? '还没有截图' : `${stats.files} 张，共 ${fmtBytes(stats.bytes)}`
+  } catch {
+    ui.shotStats.textContent = '读取截图占用失败'
+  }
+}
+
+function fmtBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+async function clearShots(): Promise<void> {
+  const stats = await state.source.screenshotStats()
+  if (stats.files === 0) {
+    ui.shotStats.textContent = '还没有截图'
+    return
+  }
+  if (!window.confirm(`删除全部 ${stats.files} 张截图（${fmtBytes(stats.bytes)}）？此操作不可撤销。`)) return
+  try {
+    await state.source.clearScreenshots()
+    await renderShotStats()
+    setPanelStatus('截图已清空', 'ok')
+  } catch (error) {
+    setPanelStatus(`清空截图失败：${messageOf(error)}`, 'error')
+  }
+}
+
 /* 一周电----------------------------------------------------------- */
 
 function shiftDate(dateISO: string, days: number): string {
@@ -3486,6 +3582,18 @@ function bindEvents(): void {
   ui.aiSave.addEventListener('click', () => {
     void saveAi()
   })
+  ui.localAiEnabled.addEventListener('change', () => {
+    void saveLocalAi()
+  })
+  ui.localAiSave.addEventListener('click', () => {
+    void saveLocalAi()
+  })
+  ui.localAiProbe.addEventListener('click', () => {
+    void probeLocalAiConnection()
+  })
+  ui.clearShots.addEventListener('click', () => {
+    void clearShots()
+  })
   ui.aiProbe.addEventListener('click', () => {
     void probeAi()
   })
@@ -3632,6 +3740,15 @@ export async function boot(): Promise<void> {
     }
   })
   ui.retention.replaceChildren(retentionSelect.element)
+  intervalSelect = createSelect({
+    label: '采样周期',
+    options: SAMPLE_INTERVAL_OPTIONS.map((option) => ({ value: String(option.value), label: option.label })),
+    value: String(state.settings.sampleIntervalSec),
+    onChange: (value) => {
+      void applySettings({ sampleIntervalSec: Number(value) })
+    }
+  })
+  ui.interval.replaceChildren(intervalSelect.element)
   autoExtraSelect = createSelect({
     label: '自动花絮',
     options: AUTO_EXTRA_OPTIONS.map((option) => ({ value: String(option.value), label: option.label })),
@@ -3648,6 +3765,7 @@ export async function boot(): Promise<void> {
   renderSettings()
   renderCandidates()
   renderLive()
+  void renderShotStats()
   setSpeed(state.speed)
   setPlayButton(false)
   measure()

@@ -4,9 +4,9 @@ import { join } from 'node:path'
 import type { HudSettings } from '../../shared/settings'
 import { resolveHudPosition, type HudRect } from './position'
 
-/** 规格 R40.1：360×148 的无边框置顶小窗。 */
+/** 规格 R40.1：360×220 的无边框置顶小窗（v5 加了摘要行）。 */
 export const HUD_WIDTH = 360
-export const HUD_HEIGHT = 200
+export const HUD_HEIGHT = 220
 /** 拖动时不要每动一下就写盘（规格 R40.6）。 */
 const MOVE_DEBOUNCE_MS = 300
 
