@@ -94,7 +94,7 @@ describe('SummaryClient.summarize', () => {
     expect(calls[1].body.stream).toBe(false)
   })
 
-  test('带截图时最多 8 张，data URL 与 raw base64 各按接口形态', async () => {
+  test('带截图时动态上限（4096 context 下约 5 张），data URL 与 raw base64 各按接口形态', async () => {
     for (let index = 0; index < 10; index += 1) {
       writeFileSync(join(tempDir, `shot-${index}.jpg`), Buffer.from([index]))
     }
@@ -113,7 +113,8 @@ describe('SummaryClient.summarize', () => {
     expect(result.usedImages).toBe(true)
     expect(calls[0].url).toBe('http://127.0.0.1:11434/v1/chat/completions')
     const content = (calls[0].body.messages as Array<{ content: Array<{ type: string }> }>)[0].content
-    expect(content.filter((part) => part.type === 'image_url')).toHaveLength(8)
+    // 动态上限：(4096 - 1500) / 500 = 5
+    expect(content.filter((part) => part.type === 'image_url')).toHaveLength(5)
   })
 
   test('两个接口都失败时确定性降级', async () => {

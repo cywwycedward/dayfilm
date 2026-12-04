@@ -43,8 +43,6 @@ interface ProjectSegment {
   startedAt: number
 }
 
-/** 摘要截图与标题样本上限：最多 8 张（2B/6GB 现实预算，spec 同口径）。 */
-const SUMMARY_MAX_SHOTS = 8
 /** 段短于 1 分钟不值得总结。 */
 const SUMMARY_MIN_SEGMENT_MS = 60_000
 
@@ -247,12 +245,10 @@ export class CaptureCoordinator {
     const windowSamples = daySamples.filter((sample) => sample.t >= from && sample.t <= switchT)
     if (windowSamples.length === 0) return
 
-    // 均匀取最多 SUMMARY_MAX_SHOTS 个截图，标题对应同一批采样
-    const stride = Math.max(1, Math.floor(windowSamples.length / SUMMARY_MAX_SHOTS))
-    const picked = windowSamples.filter((_, index) => index % stride === 0).slice(0, SUMMARY_MAX_SHOTS)
+    // 取窗口内所有截图（不再固定 8 张），SummaryClient 会根据 context 预算动态采样
     const screenshotPaths: string[] = []
     const titles: string[] = []
-    for (const sample of picked) {
+    for (const sample of windowSamples) {
       const shot = this.config.store.getScreenshots(sample.id ?? -1)[0]
       if (shot) screenshotPaths.push(shot.path)
       titles.push(sample.title)

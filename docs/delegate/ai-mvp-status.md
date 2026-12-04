@@ -1,9 +1,9 @@
 # Dayfilm AI 项目 MVP — 最终状态
 
 **分支**: `feature/ai-project-mvp`  
-**HEAD**: 954ba64  
+**HEAD**: 881cecd (最终 GUI 尝试) + 新增摘要窗口修复  
 **状态**: 代码就绪，待合并  
-**最后更新**: 2026-01
+**最后更新**: 2026-12-04
 
 ---
 
@@ -38,7 +38,10 @@
 - 请求：`messages: [{ role: 'user', content: [text, ...image_url] }]`, `max_tokens: 800`
 - 图片：/v1 用 data URL，原生用 raw base64
 - thinking 模型：空 content 自动回退原生接口 + `think: false`
-- 上限：最多 8 张图（2B/6GB 现实预算）
+- **动态图片上限**：基于 4096 context 预算计算 maxImages
+  - 公式：`(4096 - 1500 文本/回答) / 500 token/图 ≈ 5`
+  - 超过时均匀采样
+  - 图片 resize 到 max 512px（保持宽高比，当前 placeholder）
 - 降级：确定性摘要（`reasoning: 'fallback: deterministic'`）
 
 ### 2. 协调器与管线
@@ -47,7 +50,12 @@
 - 双客户端注入（null 时降级）
 - 分类队列：单飞、去重、60s 积压丢弃
 - minConfidence 阈值过滤（≥阈值才落 project_id）
-- A→B 切换触发摘要：回看窗口可配置、均匀取最多 8 图、段短于 1 分钟跳过
+- A→B 切换触发摘要：
+  - **回看窗口可配置**（`summaryWindowMin`）
+  - **取窗口内所有截图**（不再固定 8 张）
+  - **动态图片上限**：由 SummaryClient 根据 4096 context 预算计算（约 5 张）
+  - 超过上限时均匀采样
+  - 段短于 1 分钟跳过
 - 预热：双客户端并发预热（keep_alive -1 常驻）
 - 统计：ai_stats 表记录成功/失败/耗时
 
@@ -188,6 +196,48 @@ localAi: {
 ### 工具
 - ✅ `scripts/probe-ollama-vision.mjs` - 双模型接口探针
 - ✅ `scripts/probe-ai-mvp-acceptance.mjs` - GUI 验收探针
+
+---
+
+## 摘要窗口与动态图片上限修复（2026-12-04）
+
+**问题**: 原实现固定 8 张截图上限，偏离设计文档"取时间窗口内截图"，可能导致 400 错误（context 超限）。
+
+**修复内容**:
+1. **移除硬编码 8 张上限**：
+   - `coordinator/index.ts`：删除 `SUMMARY_MAX_SHOTS = 8`，取窗口内所有截图
+   - `summary-client/index.ts`：删除 `MAX_IMAGES = 8`，改用动态计算
+
+2. **动态图片上限**：
+   - 保守 context 预算：4096 token
+   - 预留文本/回答：1500 token
+   - 每张 512px 图：500 token
+   - 公式：`maxImages = (4096 - 1500) / 500 ≈ 5`
+
+3. **均匀采样**：
+   - 窗口内截图 ≤5 张：全部发送
+   - 窗口内截图 >5 张：均匀采样 5 张（stride = length / 5）
+
+4. **图片 resize**（placeholder）：
+   - 目标：max 512px，保持宽高比
+   - 当前：返回原图（TODO: 安装 sharp 库实现）
+
+**测试更新**:
+- `tests/main/summary-client.test.ts`：期望从 8 张改为 5 张
+- 所有测试通过（63 文件 828 例）
+
+**文档更新**:
+- `docs/specs/dayfilm-v5-ai-project.md`：反映动态上限
+- `docs/delegate/ai-mvp-status.md`：本节
+
+**实际效果**:
+- 15 分钟窗口（约 180 次采样）→ 选择 5 张代表性截图
+- 避免 context 超限导致 400 错误
+- 仍保持足够视觉上下文供模型理解
+
+**未验证项**:
+- 真实 qwen3-vl:2b 在长窗口/多截图场景下是否还有 400（需真机测试）
+- sharp resize 实现（当前 placeholder 返回原图）
 
 ---
 

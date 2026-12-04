@@ -37,8 +37,16 @@ export interface SummaryResult {
   usedImages: boolean
 }
 
-/** 统一为最多 8 张（2B/6GB 现实预算；spec 与验证报告同口径）。 */
-const MAX_IMAGES = 8
+/**
+ * 保守的 context 预算（token）：qwen3-vl:2b 默认 4096，留给文本、回答、图片元数据。
+ * 单张 512px 图约 300-400 token，保守取 500，预留 1500 token 给文本 + 回答，
+ * 则图片预算 = (4096 - 1500) / 500 ≈ 5.2，取 5 作为默认上限。
+ * 实际窗口内截图超过这个数时，均匀采样。
+ */
+const CONSERVATIVE_CONTEXT_BUDGET = 4096
+const TEXT_AND_RESPONSE_TOKENS = 1500
+const TOKENS_PER_IMAGE_512PX = 500
+const MAX_IMAGE_DIMENSION = 512
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]']
 
 export function isLoopbackUrl(value: string): boolean {
@@ -83,6 +91,40 @@ function readImageAsBase64(baseDir: string, relativePath: string): string | null
   }
 }
 
+/**
+ * 计算动态图片上限：基于保守的 context 预算和图片 token 估算。
+ * 4096 context - 1500 文本/回答 = 2596，每张 512px 图约 500 token，取 5 作为默认上限。
+ */
+function computeMaxImages(): number {
+  return Math.floor((CONSERVATIVE_CONTEXT_BUDGET - TEXT_AND_RESPONSE_TOKENS) / TOKENS_PER_IMAGE_512PX)
+}
+
+/**
+ * 均匀采样：当截图数超过上限时，按 stride 均匀选取。
+ */
+function uniformSample<T>(items: T[], maxCount: number): T[] {
+  if (items.length <= maxCount) return items
+  const stride = items.length / maxCount
+  const result: T[] = []
+  for (let i = 0; i < maxCount; i++) {
+    result.push(items[Math.floor(i * stride)])
+  }
+  return result
+}
+
+/**
+ * 调整图片尺寸到 max 512px（保持宽高比）。
+ * 注意：需要 sharp 或类似库，这里先返回原始 base64（placeholder）。
+ * 实际实现需要安装 sharp 并调整。
+ */
+function resizeImage(_base64: string, _maxDimension: number): string {
+  // TODO: 使用 sharp 调整尺寸
+  // const buffer = Buffer.from(base64, 'base64')
+  // const resized = await sharp(buffer).resize(maxDimension, maxDimension, { fit: 'inside' }).jpeg().toBuffer()
+  // return resized.toString('base64')
+  return _base64 // placeholder: 返回原图
+}
+
 export class SummaryClient {
   private config: SummaryClientConfig
 
@@ -98,10 +140,17 @@ export class SummaryClient {
     const startTime = Date.now()
     const prompt = `你是任务摘要助手。用户在项目"${req.projectName}"（${req.projectDescription}）中工作了一段时间。\n\n窗口标题：\n${req.titles.slice(0, 5).join('\n')}\n\n请用一句话（不超过 50 字）总结用户在做什么。只输出摘要，不要解释。`
 
+    // 动态计算图片上限：4096 context - 1500 文本 = 2596，每张 512px 图约 500 token，取 5
+    const maxImages = computeMaxImages()
+    const selectedPaths = uniformSample(req.screenshotPaths, maxImages)
+    
     const images: string[] = []
-    for (const path of req.screenshotPaths.slice(0, MAX_IMAGES)) {
+    for (const path of selectedPaths) {
       const base64 = readImageAsBase64(this.config.screenshotBaseDir, path)
-      if (base64) images.push(base64)
+      if (base64) {
+        const resized = resizeImage(base64, MAX_IMAGE_DIMENSION)
+        images.push(resized)
+      }
     }
 
     // 优先 OpenAI 兼容端点（任务书口径）

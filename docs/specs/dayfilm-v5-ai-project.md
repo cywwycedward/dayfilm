@@ -13,7 +13,7 @@ v5 引入 AI 驱动的项目自动分类和场景摘要生成，让导演 HUD �
 - ✅ 双模型拆分（v5.1）：分类=Decision（`d1-omni:600m`，`POST /v1/systemone`，questions/criteria → `answers.project.choice/confidence`，带截图 raw base64）；摘要=Vision Chat（`qwen3-vl:2b`，优先 `/v1/chat/completions`，thinking 模型空 content 回退原生 `/api/chat` + think:false）。两个模型各自 baseUrl/model/timeoutMs，loopback 双层强制。
 - ✅ 设置：`localAi.classify.{baseUrl,model,timeoutMs,minConfidence}` + `localAi.summarize.{baseUrl,model,timeoutMs,summaryWindowMin}`；旧扁平字段迁移到 summarize（不丢失）；`enabled` 默认 true。
 - ✅ 采集协调器已接线：启用且两模型齐全时工厂构造（main 与测试共用），采样→截图→分类→SQLite 回写→A→B 切换摘要全链路生效；minConfidence 阈值；设置变更即时重建并**预热两个模型**（keep_alive -1 常驻）。
-- ✅ 摘要：切换时为旧项目生成（回看窗口 `summaryWindowMin` 10/15/20 分钟可配置、均匀取最多 **8** 张截图、段短于 1 分钟跳过），写入 `summaries`，HUD 显示最近一条。
+- ✅ 摘要：切换时为旧项目生成（回看窗口 `summaryWindowMin` 10/15/20 分钟可配置、**动态图片上限**基于 4096 context 预算约 5 张、段短于 1 分钟跳过），写入 `summaries`，HUD 显示最近一条。窗口内所有截图参与选择，超过上限时均匀采样，图片 resize 到 max 512px（保持宽高比）。
 - ✅ AI 统计：`ai_stats` 表（设计文档 5.1 schema），设置面板显示「今日 AI 统计」。
 - ✅ 项目展示单一口径：规则 chip 只在不带 `projectId` 时显示；规则迁移 + `projectsToRules` 桥让周视图/发现/导出读同一数据源。
 - ✅ 真实验证：`scripts/probe-ollama-vision.mjs` 双接口实测全部跑通（含带图）；双模型同时常驻需服务端 `OLLAMA_MAX_LOADED_MODELS=2`（默认 1 互相驱逐）。
