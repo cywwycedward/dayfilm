@@ -927,6 +927,10 @@ function buildRow(
       titleCell.append(node('span', 'shot__project shot__project--ai', `🤖 ${aiProject.name}`))
     }
   }
+  // AI 生成的摘要
+  if (scene.summary) {
+    titleCell.append(node('span', 'shot__summary', scene.summary))
+  }
   titleCell.append(node('span', 'shot__title-text', title))
   const extra = scene.mark === 'extra'
   if (extra) {
