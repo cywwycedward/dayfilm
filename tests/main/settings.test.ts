@@ -52,7 +52,9 @@ describe('SettingsStore 读取', () => {
       hud: DEFAULT_SETTINGS.hud,
       autoExtraUnderSec: DEFAULT_SETTINGS.autoExtraUnderSec,
       sound: DEFAULT_SETTINGS.sound,
-      ai: DEFAULT_SETTINGS.ai
+      ai: DEFAULT_SETTINGS.ai,
+      localAi: DEFAULT_SETTINGS.localAi,
+      sampleIntervalSec: DEFAULT_SETTINGS.sampleIntervalSec
     })
   })
 
@@ -231,17 +233,21 @@ describe('SettingsStore 保存', () => {
       hud: DEFAULT_SETTINGS.hud,
       autoExtraUnderSec: DEFAULT_SETTINGS.autoExtraUnderSec,
       sound: DEFAULT_SETTINGS.sound,
-      ai: DEFAULT_SETTINGS.ai
+      ai: DEFAULT_SETTINGS.ai,
+      localAi: DEFAULT_SETTINGS.localAi,
+      sampleIntervalSec: DEFAULT_SETTINGS.sampleIntervalSec
     })
     expect(Object.keys(next).sort()).toEqual([
       'ai',
       'autoExtraUnderSec',
       'autoStart',
       'hud',
+      'localAi',
       'paused',
       'projects',
       'redactTerms',
       'retentionDays',
+      'sampleIntervalSec',
       'sound'
     ])
     expect(new SettingsStore(root).get()).toEqual(next)
@@ -352,5 +358,60 @@ describe('ai 归一（v3）', () => {
       apiKey: 'k'
     })
     expect(store.update({ ai: { model: 'm2' } }).ai).toMatchObject({ enabled: true, model: 'm2' })
+  })
+})
+
+describe('localAi 归一（v5）', () => {
+  it('默认关闭，基址是 loopback 的 Ollama 地址', () => {
+    expect(normalizeSettings({}).localAi).toEqual({
+      enabled: false,
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      model: '',
+      timeoutMs: 30_000
+    })
+  })
+
+  it('baseUrl 只接受 loopback http(s)，其它一律回落上一份', () => {
+    for (const url of ['http://127.0.0.1:11434/v1', 'http://localhost:11434/v1', 'http://[::1]:11434/v1', '']) {
+      expect(normalizeSettings({ localAi: { baseUrl: url } }).localAi.baseUrl, url).toBe(url)
+    }
+    for (const url of ['https://api.openai.com/v1', 'http://192.168.1.10:11434/v1', 'ftp://127.0.0.1/x', 'not a url']) {
+      expect(normalizeSettings({ localAi: { baseUrl: url } }).localAi.baseUrl, url).toBe(
+        DEFAULT_SETTINGS.localAi.baseUrl
+      )
+    }
+    // update 也同口径：非法值保留上一份
+    const store = new SettingsStore(tempRoot())
+    store.update({ localAi: { baseUrl: 'http://localhost:11434/v1' } })
+    expect(store.update({ localAi: { baseUrl: 'https://api.openai.com/v1' } }).localAi.baseUrl).toBe(
+      'http://localhost:11434/v1'
+    )
+  })
+
+  it('timeoutMs 夹到 5s–120s，坏值回落上一份', () => {
+    expect(normalizeSettings({ localAi: { timeoutMs: 1_000 } }).localAi.timeoutMs).toBe(5_000)
+    expect(normalizeSettings({ localAi: { timeoutMs: 60_000 } }).localAi.timeoutMs).toBe(60_000)
+    expect(normalizeSettings({ localAi: { timeoutMs: 999_999 } }).localAi.timeoutMs).toBe(120_000)
+    expect(normalizeSettings({ localAi: { timeoutMs: '30' } }).localAi.timeoutMs).toBe(30_000)
+    expect(normalizeSettings({ localAi: { timeoutMs: Number.NaN } }).localAi.timeoutMs).toBe(30_000)
+  })
+
+  it('model 去控制字符、截断；enabled 用 Boolean()', () => {
+    expect(normalizeSettings({ localAi: { model: ' qwen2.5vl ' } }).localAi.model).toBe('qwen2.5vl')
+    expect(normalizeSettings({ localAi: { enabled: 'yes' } }).localAi.enabled).toBe(true)
+    expect(normalizeSettings({ localAi: 'off' }).localAi).toEqual(DEFAULT_SETTINGS.localAi)
+  })
+})
+
+describe('sampleIntervalSec 归一（v5）', () => {
+  it('只接受 2 / 5 / 10，默认 5', () => {
+    for (const value of [2, 5, 10]) {
+      expect(normalizeSettings({ sampleIntervalSec: value }).sampleIntervalSec).toBe(value)
+    }
+    for (const value of [1, 3, 60, '5', null, Number.NaN]) {
+      expect(normalizeSettings({ sampleIntervalSec: value }).sampleIntervalSec, String(value)).toBe(
+        DEFAULT_SETTINGS.sampleIntervalSec
+      )
+    }
   })
 })

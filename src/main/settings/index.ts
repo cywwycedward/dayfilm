@@ -4,8 +4,10 @@ import {
   AUTO_EXTRA_OPTIONS,
   DEFAULT_SETTINGS,
   RETENTION_OPTIONS,
+  SAMPLE_INTERVAL_OPTIONS,
   type AiSettings,
   type HudSettings,
+  type LocalAiSettings,
   type ProjectRule,
   type Settings,
   type SoundSettings
@@ -15,6 +17,13 @@ import { describeError } from '../errors'
 const RETENTION_VALUES: readonly number[] = RETENTION_OPTIONS.map((option) => option.value)
 /** 自动花絮阈值只接受这几个值（0 = 关闭）。 */
 const AUTO_EXTRA_VALUES: readonly number[] = AUTO_EXTRA_OPTIONS.map((option) => option.value)
+/** 采样/截图周期只接受这几个值。 */
+const SAMPLE_INTERVAL_VALUES: readonly number[] = SAMPLE_INTERVAL_OPTIONS.map((option) => option.value)
+/** 本地 AI 请求超时上下界（毫秒）。 */
+const MIN_AI_TIMEOUT_MS = 5_000
+const MAX_AI_TIMEOUT_MS = 120_000
+/** 本地项目 AI 只允许 loopback 主机。 */
+const LOOPBACK_HOSTS: readonly string[] = ['localhost', '127.0.0.1', '[::1]']
 const SOUND_MODES: readonly SoundSettings['mode'][] = ['projector', 'cuts']
 const MAX_TERM_LENGTH = 64
 const MAX_TERMS = 100
@@ -33,6 +42,20 @@ function normalizeRetention(value: unknown, fallback: number): number {
 /** 自动花絮阈值：只认白名单里的秒数，其它值回落到上一份合法值。 */
 function normalizeAutoExtra(value: unknown, fallback: number): number {
   return typeof value === 'number' && AUTO_EXTRA_VALUES.includes(value) ? value : fallback
+}
+
+/** 采样/截图周期：只认 2/5/10 秒。 */
+function normalizeSampleInterval(value: unknown, fallback: number): number {
+  return typeof value === 'number' && SAMPLE_INTERVAL_VALUES.includes(value) ? value : fallback
+}
+
+/** 本地项目 AI 基址必须是 loopback http(s)；空串表示未配置。 */
+function isLoopbackUrl(value: string): boolean {
+  try {
+    return LOOPBACK_HOSTS.includes(new URL(value).hostname)
+  } catch {
+    return false
+  }
 }
 
 /** 音量夹到 0..1，并保留两位小数。 */
@@ -145,6 +168,27 @@ function normalizeAi(value: unknown, base: AiSettings): AiSettings | null {
   }
 }
 
+/**
+ * 本地项目 AI：baseUrl 非空时必须同时满足 http(s) 与 loopback，否则回落到上一份合法值；
+ * timeoutMs 夹到 5s–120s。
+ */
+function normalizeLocalAi(value: unknown, base: LocalAiSettings): LocalAiSettings | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  const rawUrl = normalizeLine(record.baseUrl, MAX_BASE_URL, base.baseUrl)
+  const baseUrl = rawUrl.length === 0 || (HTTP_URL.test(rawUrl) && isLoopbackUrl(rawUrl)) ? rawUrl : base.baseUrl
+  const timeout =
+    typeof record.timeoutMs === 'number' && Number.isFinite(record.timeoutMs)
+      ? Math.round(Math.min(MAX_AI_TIMEOUT_MS, Math.max(MIN_AI_TIMEOUT_MS, record.timeoutMs)))
+      : base.timeoutMs
+  return {
+    enabled: normalizeBool(record.enabled, base.enabled),
+    baseUrl,
+    model: normalizeLine(record.model, MAX_MODEL, base.model),
+    timeoutMs: timeout
+  }
+}
+
 /** 字段级回落：缺失或类型不符的字段取 base 的同名字段。 */
 export function normalizeSettings(raw: unknown, base: Settings = DEFAULT_SETTINGS): Settings {
   const record = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
@@ -153,6 +197,7 @@ export function normalizeSettings(raw: unknown, base: Settings = DEFAULT_SETTING
   const hud = normalizeHud(record.hud, base.hud)
   const sound = normalizeSound(record.sound, base.sound)
   const ai = normalizeAi(record.ai, base.ai)
+  const localAi = normalizeLocalAi(record.localAi, base.localAi)
   return {
     retentionDays: normalizeRetention(record.retentionDays, base.retentionDays),
     redactTerms: terms ?? [...base.redactTerms],
@@ -162,7 +207,9 @@ export function normalizeSettings(raw: unknown, base: Settings = DEFAULT_SETTING
     hud: hud ?? { ...base.hud },
     autoExtraUnderSec: normalizeAutoExtra(record.autoExtraUnderSec, base.autoExtraUnderSec),
     sound: sound ?? { ...base.sound },
-    ai: ai ?? { ...base.ai }
+    ai: ai ?? { ...base.ai },
+    localAi: localAi ?? { ...base.localAi },
+    sampleIntervalSec: normalizeSampleInterval(record.sampleIntervalSec, base.sampleIntervalSec)
   }
 }
 
@@ -246,6 +293,7 @@ export class SettingsStore {
     const hud = 'hud' in record ? normalizeHud(record.hud, current.hud) : null
     const sound = 'sound' in record ? normalizeSound(record.sound, current.sound) : null
     const ai = 'ai' in record ? normalizeAi(record.ai, current.ai) : null
+    const localAi = 'localAi' in record ? normalizeLocalAi(record.localAi, current.localAi) : null
     const next: Settings = {
       retentionDays: normalizeRetention(record.retentionDays, current.retentionDays),
       redactTerms: terms ?? current.redactTerms,
@@ -255,7 +303,9 @@ export class SettingsStore {
       hud: hud ?? { ...current.hud },
       autoExtraUnderSec: normalizeAutoExtra(record.autoExtraUnderSec, current.autoExtraUnderSec),
       sound: sound ?? { ...current.sound },
-      ai: ai ?? { ...current.ai }
+      ai: ai ?? { ...current.ai },
+      localAi: localAi ?? { ...current.localAi },
+      sampleIntervalSec: normalizeSampleInterval(record.sampleIntervalSec, current.sampleIntervalSec)
     }
     this.save(next)
     return next

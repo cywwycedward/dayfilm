@@ -96,6 +96,8 @@ export interface LiveState {
   day: DayRollup
   /** 当前项目（最新采样的项目） */
   currentProject: { id: number; name: string } | null
+  /** 当前项目最近一条 AI 摘要（没有则 null） */
+  currentSummary: string | null
 }
 
 export interface ScreenplayExport {

@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, powerMonitor, session } from 'electron'
+import { readdirSync, rmSync, statSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -7,9 +8,11 @@ import type { Settings } from '../shared/settings'
 import { storyCandidates, type StorySuggestions } from '../shared/stories'
 import type { DayRollup, LiveState, Sample, ScreenplayExport } from '../shared/types'
 import { aiConfigured, probeModel, suggestStoriesWithModel } from './ai'
+import { AiService } from './ai-service'
 import { CaptureCoordinator } from './coordinator'
 import { migrateProjectRules } from './migrations/project-rules'
 import { projectsToRules } from './migrations/project-rules'
+import { ScreenshotService } from './screenshot'
 import { loginItemSettings } from './autostart'
 import { createCapture, resolveCaptureScript, type Capture } from './capture'
 import { parseEdlDate, writeEdlFile } from './edl'
@@ -172,19 +175,20 @@ function liveState(): LiveState {
   const now = Date.now()
   const samples = cache.samples(date)
   const day = cache.rollup(date, now)
-  
-  // Get current project from latest sample
+
+  // 当前项目与摘要来自 SQLite（分类链路写入），JSONL 采样不带项目字段
   let currentProject: { id: number; name: string } | null = null
-  if (samples.length > 0) {
-    const latest = samples[samples.length - 1]
-    if (latest.projectId) {
-      const project = sqliteStore.getProject(latest.projectId)
-      if (project) {
-        currentProject = { id: project.id, name: project.name }
-      }
+  let currentSummary: string | null = null
+  const daySamples = sqliteStore.readDaySamples(date)
+  const latest = daySamples[daySamples.length - 1]
+  if (latest && latest.projectId !== null) {
+    const project = sqliteStore.getProject(latest.projectId)
+    if (project) {
+      currentProject = { id: project.id, name: project.name }
+      currentSummary = sqliteStore.latestSummary(project.id)
     }
   }
-  
+
   return {
     capturing: status.capturing,
     captureError: status.error,
@@ -193,7 +197,8 @@ function liveState(): LiveState {
     now,
     scene: liveScene(samples, day, date, now),
     day,
-    currentProject
+    currentProject,
+    currentSummary
   }
 }
 
@@ -417,7 +422,10 @@ function registerIpc(): void {
         throw new Error('Invalid project ID')
       }
       sqliteStore.deleteProject(id)
-    }
+    },
+    localAiProbe: (config) => probeLocalAi(config),
+    screenshotStats: () => screenshotUsage(),
+    clearScreenshots: () => clearAllScreenshots()
   })
   // 通道清单是单一来源：新增通道却漏给守卫，tests/main/ipc.test.ts 会失败。
   for (const channel of Object.values(GUARDED_CHANNELS)) handleIpc(channel, handlers[channel])
@@ -430,7 +438,7 @@ function registerIpc(): void {
   for (const channel of Object.values(WINDOW_CHANNELS)) handleIpc(channel, windowHandlers[channel])
 }
 
-/** 应用设置变更的副作用：暂停/继续采集、同步启动项、立即清理过期数据、HUD 显隐。 */
+/** 应用设置变更的副作用：暂停/继续采集、同步启动项、立即清理过期数据、HUD 显隐、本地 AI 接线。 */
 function applySettings(patch: unknown): Settings {
   const before = settings.get()
   const next = settings.update(patch)
@@ -443,6 +451,22 @@ function applySettings(patch: unknown): Settings {
   if (next.retentionDays !== before.retentionDays) runRetention()
   // 自动花絮阈值影响所有已加载日期的汇总：改了就把缓存全清，下次读取按新规则算
   if (next.autoExtraUnderSec !== before.autoExtraUnderSec) cache.invalidate()
+  // 本地项目 AI 配置变了就重建协调器（关闭/缺配置时停用）
+  const localBefore = before.localAi
+  const localNext = next.localAi
+  if (
+    localNext.enabled !== localBefore.enabled ||
+    localNext.baseUrl !== localBefore.baseUrl ||
+    localNext.model !== localBefore.model ||
+    localNext.timeoutMs !== localBefore.timeoutMs
+  ) {
+    buildCoordinator()
+  }
+  // 采样/截图周期变了：重启采集进程带上新参数（暂停中则下次启动生效）
+  if (next.sampleIntervalSec !== before.sampleIntervalSec && capture) {
+    stopCapture()
+    startCapture()
+  }
   broadcast()
   return next
 }
@@ -482,6 +506,120 @@ function onSample(raw: Sample): void {
   }
 }
 
+/**
+ * 构造（或停用）采集协调器：本地项目 AI 启用且配置齐全时才接线。
+ * 非 loopback 或其它配置错误会被 AiService 拒绝，这里捕获后停用并告警。
+ */
+function buildCoordinator(): void {
+  coordinator?.stop()
+  coordinator = null
+  const local = settings.get().localAi
+  if (!local.enabled || !local.baseUrl || !local.model) return
+  try {
+    const userData = app.getPath('userData')
+    const aiService = new AiService({
+      baseUrl: local.baseUrl,
+      model: local.model,
+      timeout: local.timeoutMs,
+      screenshotBaseDir: userData
+    })
+    const screenshotService = new ScreenshotService({
+      baseDir: userData,
+      quality: 90,
+      skipIdle: true,
+      idleThresholdMs: 60_000,
+      allowFullScreen: false
+    })
+    coordinator = new CaptureCoordinator({
+      screenshotService,
+      aiService,
+      store: sqliteStore,
+      getProjects: () =>
+        sqliteStore
+          .listProjects()
+          .map((project) => ({ id: project.id, name: project.name, description: project.description })),
+      classificationEnabled: true
+    })
+  } catch (error) {
+    coordinator = null
+    console.warn('[dayfilm] 本地项目 AI 初始化失败，已停用', describeError(error))
+  }
+}
+
+/** 本地项目 AI 的“测试连接”：用提交的配置（不落盘）校验 loopback、连通与模型名。 */
+async function probeLocalAi(config: unknown): Promise<{ ok: boolean; detail: string }> {
+  if (typeof config !== 'object' || config === null || Array.isArray(config)) {
+    return { ok: false, detail: '配置不合法' }
+  }
+  const record = config as Record<string, unknown>
+  const baseUrl = typeof record.baseUrl === 'string' ? record.baseUrl.trim() : ''
+  const model = typeof record.model === 'string' ? record.model.trim() : ''
+  const timeoutMs =
+    typeof record.timeoutMs === 'number' && Number.isFinite(record.timeoutMs) ? Math.round(record.timeoutMs) : 30_000
+  if (!baseUrl || !model) return { ok: false, detail: '请先填写 Ollama 地址与模型名' }
+  try {
+    // 非 loopback 会在这里被拒绝（AiService 构造即校验）
+    const service = new AiService({
+      baseUrl,
+      model,
+      timeout: Math.min(120_000, Math.max(5_000, timeoutMs)),
+      screenshotBaseDir: app.getPath('userData')
+    })
+    const models = await service.listModels()
+    if (models === null) {
+      return { ok: false, detail: `无法连接 ${baseUrl}（只支持本机地址），请确认 Ollama 已启动` }
+    }
+    if (!models.includes(model)) {
+      return {
+        ok: false,
+        detail: `已连接，但模型 “${model}” 未安装（ollama pull ${model}）。现有：${models.join('、') || '无'}`
+      }
+    }
+    return { ok: true, detail: `连接正常，模型 ${model} 可用（共 ${models.length} 个模型）` }
+  } catch (error) {
+    return { ok: false, detail: `配置不可用：${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
+/** 截图目录占用：递归统计文件数与字节数。 */
+function screenshotUsage(): { files: number; bytes: number } {
+  const root = join(app.getPath('userData'), 'screenshots')
+  let files = 0
+  let bytes = 0
+  const walk = (current: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.isFile()) {
+        try {
+          bytes += statSync(full).size
+          files += 1
+        } catch {
+          // 单文件统计失败不影响整体
+        }
+      }
+    }
+  }
+  try {
+    walk(root)
+  } catch {
+    // 目录不存在：0 文件 0 字节
+  }
+  return { files, bytes }
+}
+
+/** 手动清理：删除全部截图文件与数据库记录。 */
+function clearAllScreenshots(): { removed: number; bytes: number } {
+  const before = screenshotUsage()
+  try {
+    rmSync(join(app.getPath('userData'), 'screenshots'), { recursive: true, force: true })
+  } catch (error) {
+    console.warn('[dayfilm] 清理截图目录失败', describeError(error))
+  }
+  sqliteStore.clearScreenshots()
+  return { removed: before.files, bytes: before.bytes }
+}
+
 function startCapture(): void {
   if (capture) return
   capture = createCapture({
@@ -490,6 +628,7 @@ function startCapture(): void {
       appPath: app.getAppPath(),
       resourcesPath: process.resourcesPath
     }),
+    intervalMs: settings.get().sampleIntervalSec * 1000,
     onSample,
     onStatus(next) {
       status = next
@@ -720,9 +859,9 @@ if (app.requestSingleInstanceLock()) {
       marks: (date) => marks.get(date),
       autoExtraUnderSec: () => settings.get().autoExtraUnderSec
     })
-    
-    // Initialize AI coordinator (shortcut: defer full initialization until settings are confirmed working)
-    coordinator = null
+
+    // 本地项目 AI：启用且配置齐全时接线（截图 → 分类 → 摘要）
+    buildCoordinator()
     const buffer = new WriteBuffer({
       write: (sample) => store.append(sample),
       onError: (message) => {
@@ -774,6 +913,8 @@ if (app.requestSingleInstanceLock()) {
     // 先停采集，再冲刷缓冲，避免收尾期间还有新采样进缓冲。
     stopCapture()
     ingest = null
+    coordinator?.stop()
+    coordinator = null
     writeBuffer?.stop()
     writeBuffer?.drain()
     writeBuffer = null

@@ -30,7 +30,10 @@ export const GUARDED_CHANNELS = {
   listProjects: IPC.listProjects,
   createProject: IPC.createProject,
   updateProject: IPC.updateProject,
-  deleteProject: IPC.deleteProject
+  deleteProject: IPC.deleteProject,
+  localAiProbe: IPC.localAiProbe,
+  screenshotStats: IPC.screenshotStats,
+  clearScreenshots: IPC.clearScreenshots
 } as const
 
 export type GuardedChannel = (typeof GUARDED_CHANNELS)[keyof typeof GUARDED_CHANNELS]
@@ -110,6 +113,9 @@ export interface IpcDeps {
   createProject(name: unknown, description: unknown): number
   updateProject(id: unknown, name: unknown, description: unknown): void
   deleteProject(id: unknown): void
+  localAiProbe(config: unknown): Promise<{ ok: boolean; detail: string }>
+  screenshotStats(): { files: number; bytes: number }
+  clearScreenshots(): { removed: number; bytes: number }
 }
 
 /** 通道 → 实现。`Record<GuardedChannel, …>` 保证漏一个通道就编译不过。 */
@@ -137,7 +143,10 @@ export function createHandlers(deps: IpcDeps): Record<GuardedChannel, GuardedHan
     [IPC.listProjects]: () => deps.listProjects(),
     [IPC.createProject]: (name, description) => deps.createProject(name, description),
     [IPC.updateProject]: (id, name, description) => deps.updateProject(id, name, description),
-    [IPC.deleteProject]: (id) => deps.deleteProject(id)
+    [IPC.deleteProject]: (id) => deps.deleteProject(id),
+    [IPC.localAiProbe]: (config) => deps.localAiProbe(config),
+    [IPC.screenshotStats]: () => deps.screenshotStats(),
+    [IPC.clearScreenshots]: () => deps.clearScreenshots()
   }
 }
 

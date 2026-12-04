@@ -55,6 +55,7 @@ function live(scene: Scene | null, overrides: Partial<LiveState> = {}): LiveStat
     scene,
     day: day([shot('a', 890, 5), shot('b', 895, 3)]),
     currentProject: null,
+    currentSummary: null,
     ...overrides
   }
 }

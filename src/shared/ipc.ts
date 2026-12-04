@@ -36,7 +36,11 @@ export const IPC = {
   listProjects: 'dayfilm:list-projects',
   createProject: 'dayfilm:create-project',
   updateProject: 'dayfilm:update-project',
-  deleteProject: 'dayfilm:delete-project'
+  deleteProject: 'dayfilm:delete-project',
+  // 本地项目 AI 与截图（v5）
+  localAiProbe: 'dayfilm:local-ai-probe',
+  screenshotStats: 'dayfilm:screenshot-stats',
+  clearScreenshots: 'dayfilm:clear-screenshots'
 } as const
 
 /** preload 通过 contextBridge 暴露到 window.dayfilm 的接口。 */
@@ -83,6 +87,12 @@ export interface DayfilmApi {
   updateProject(id: number, name: string, description: string): Promise<void>
   /** 删除项目。 */
   deleteProject(id: number): Promise<void>
+  /** 本地项目 AI 的“测试连接”：用提交的配置校验 loopback、连通与模型名（不写设置）。 */
+  localAiProbe(config: { baseUrl: string; model: string; timeoutMs: number }): Promise<{ ok: boolean; detail: string }>
+  /** 截图目录占用：文件数与总字节数。 */
+  screenshotStats(): Promise<{ files: number; bytes: number }>
+  /** 删除全部截图（文件与数据库记录），返回删除的文件数与字节数。 */
+  clearScreenshots(): Promise<{ removed: number; bytes: number }>
 }
 
 /** 主进程推给界面的放映切换事件（全局快捷键 Ctrl+Alt+P）。 */

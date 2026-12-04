@@ -31,6 +31,21 @@ export interface AiSettings {
   apiKey: string
 }
 
+/**
+ * 本地项目 AI（Ollama 分类与摘要）。只允许 loopback 地址，白名单在
+ * `src/main/settings` 里执行（不止 AiService）。
+ */
+export interface LocalAiSettings {
+  /** 启用后采集协调器才会接线并发出请求 */
+  enabled: boolean
+  /** 只接受 loopback（localhost / 127.0.0.1 / [::1]）的 http(s) 地址；空串表示未配置 */
+  baseUrl: string
+  /** Ollama 模型名（分类与摘要共用），例如 qwen2.5vl:7b；空串表示未配置 */
+  model: string
+  /** 单次请求超时（毫秒），夹到 5s–120s */
+  timeoutMs: number
+}
+
 /** 放映音效：模式与音量。 */
 export interface SoundSettings {
   /** projector = 放映机底噪 + 剪辑咔哒；cuts = 只有剪辑咔哒 */
@@ -56,8 +71,12 @@ export interface Settings {
   autoExtraUnderSec: number
   /** 放映音效 */
   sound: SoundSettings
-  /** 模型通道 */
+  /** 模型通道（故事线候选，v3） */
   ai: AiSettings
+  /** 本地项目 AI（Ollama 分类与摘要，v5） */
+  localAi: LocalAiSettings
+  /** 采样与截图周期（秒）：2 / 5 / 10 */
+  sampleIntervalSec: number
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -69,7 +88,9 @@ export const DEFAULT_SETTINGS: Settings = {
   hud: { visible: true, x: null, y: null },
   autoExtraUnderSec: 0,
   sound: { mode: 'projector', volume: 0.35 },
-  ai: { enabled: false, baseUrl: '', model: '', apiKey: '' }
+  ai: { enabled: false, baseUrl: '', model: '', apiKey: '' },
+  localAi: { enabled: false, baseUrl: 'http://127.0.0.1:11434/v1', model: '', timeoutMs: 30_000 },
+  sampleIntervalSec: 5
 }
 
 export const AUTO_EXTRA_OPTIONS: readonly { value: number; label: string }[] = [
@@ -77,6 +98,13 @@ export const AUTO_EXTRA_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 3, label: '3 秒以下' },
   { value: 10, label: '10 秒以下' },
   { value: 30, label: '30 秒以下' }
+] as const
+
+/** 采样与截图周期：更短 = 素材更密、截图更多（每周期一张）。 */
+export const SAMPLE_INTERVAL_OPTIONS: readonly { value: number; label: string }[] = [
+  { value: 2, label: '2 秒' },
+  { value: 5, label: '5 秒' },
+  { value: 10, label: '10 秒' }
 ] as const
 
 export const RETENTION_OPTIONS: readonly { value: number; label: string }[] = [

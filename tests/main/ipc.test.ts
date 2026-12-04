@@ -40,7 +40,8 @@ const EMPTY_LIVE: LiveState = {
   now: 0,
   scene: null,
   day: EMPTY_DAY,
-  currentProject: null
+  currentProject: null,
+  currentSummary: null
 }
 
 const EMPTY_SEARCH: SearchOutcome = { hits: [], coverage: 'full', retainedFrom: null }
@@ -78,7 +79,10 @@ function fakeDeps(): IpcDeps & { calls: Array<[string, unknown[]]> } {
     listProjects: track('listProjects', []),
     createProject: track('createProject', 1),
     updateProject: track('updateProject', undefined),
-    deleteProject: track('deleteProject', undefined)
+    deleteProject: track('deleteProject', undefined),
+    localAiProbe: track('localAiProbe', Promise.resolve({ ok: false, detail: '未配置' })),
+    screenshotStats: track('screenshotStats', { files: 0, bytes: 0 }),
+    clearScreenshots: track('clearScreenshots', { removed: 0, bytes: 0 })
   }
 }
 
