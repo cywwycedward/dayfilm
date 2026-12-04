@@ -28,6 +28,19 @@ interface PendingSample {
   timestamp: number
 }
 
+/** 某天当前连续的项目段：A→B 切换时为 A 生成摘要。 */
+interface ProjectSegment {
+  projectId: number
+  /** 本段第一条采样的时间戳 */
+  startedAt: number
+}
+
+/** 摘要回看窗口与样本上限（MVP 固定值，未做成设置项）。 */
+const SUMMARY_WINDOW_MS = 15 * 60_000
+const SUMMARY_MAX_SHOTS = 20
+/** 段短于 1 分钟不值得总结。 */
+const SUMMARY_MIN_SEGMENT_MS = 60_000
+
 /**
  * 采集协调器
  */
@@ -35,6 +48,8 @@ export class CaptureCoordinator {
   private config: CaptureCoordinatorConfig
   private classificationQueue: PendingSample[] = []
   private isProcessingQueue = false
+  /** 每天的当前项目段；值为 null 表示“不在任何项目里” */
+  private segmentByDay = new Map<string, ProjectSegment | null>()
 
   constructor(config: CaptureCoordinatorConfig) {
     this.config = config
@@ -173,10 +188,79 @@ export class CaptureCoordinator {
       if (result.projectId !== null) {
         this.config.store.updateSampleProject(pending.day, pending.sample.t, result.projectId, result.confidence)
       }
+
+      // 项目切换：A→B（B 可以是 null）时为 A 生成摘要
+      this.onProjectClassified(pending.day, pending.sample.t, result.projectId)
     } catch (error) {
       console.error('[CaptureCoordinator] Classification error:', error)
       // 分类失败不影响采样
     }
+  }
+
+  /**
+   * 维护项目段状态；检测到切换时为旧项目异步生成摘要。
+   * 分类失败不会走到这里（分类失败就保持上一段，不误报切换）。
+   */
+  private onProjectClassified(day: string, sampleT: number, projectId: number | null): void {
+    const previous = this.segmentByDay.get(day)
+    if (previous && previous.projectId !== projectId) {
+      // A→B 切换：为 A 生成摘要（异步，不阻塞分类队列）
+      void this.summarizeProject(day, previous, sampleT).catch((error) => {
+        console.error('[CaptureCoordinator] Summary generation error:', error)
+      })
+    }
+    if (projectId === null) {
+      this.segmentByDay.set(day, null)
+      return
+    }
+    if (previous && previous.projectId === projectId) return // 同项目延续，段起点不变
+    this.segmentByDay.set(day, { projectId, startedAt: sampleT })
+  }
+
+  /** 为刚结束的项目段生成摘要：取最近 SUMMARY_WINDOW_MS 的截图与标题，写入 summaries 表。 */
+  private async summarizeProject(day: string, segment: ProjectSegment, switchT: number): Promise<void> {
+    if (!this.config.aiService) return
+    if (switchT - segment.startedAt < SUMMARY_MIN_SEGMENT_MS) return
+    const from = Math.max(segment.startedAt, switchT - SUMMARY_WINDOW_MS)
+    const daySamples = this.config.store.readDaySamples(day)
+    const windowSamples = daySamples.filter((sample) => sample.t >= from && sample.t <= switchT)
+    if (windowSamples.length === 0) return
+
+    // 均匀取最多 SUMMARY_MAX_SHOTS 个截图，标题对应同一批采样
+    const stride = Math.max(1, Math.floor(windowSamples.length / SUMMARY_MAX_SHOTS))
+    const picked = windowSamples.filter((_, index) => index % stride === 0).slice(0, SUMMARY_MAX_SHOTS)
+    const screenshotPaths: string[] = []
+    const titles: string[] = []
+    for (const sample of picked) {
+      const shot = this.config.store.getScreenshots(sample.id ?? -1)[0]
+      if (shot) screenshotPaths.push(shot.path)
+      titles.push(sample.title)
+    }
+
+    const project = this.config.getProjects().find((item) => item.id === segment.projectId)
+    if (!project) return
+
+    const summary = await this.config.aiService.generateSummary({
+      projectId: segment.projectId,
+      projectName: project.name,
+      projectDescription: project.description,
+      screenshotPaths,
+      titles,
+      startTime: segment.startedAt,
+      endTime: switchT
+    })
+
+    // 降级摘要（“在 X 中工作了 N 分钟”）也落库：内容是确定性的，不虚构
+    const model = summary.usedImages ? 'local-vision' : 'local-text'
+    this.config.store.createSummary({
+      projectId: segment.projectId,
+      content: summary.summary,
+      startT: segment.startedAt,
+      endT: switchT,
+      confidence: summary.confidence,
+      model,
+      latencyMs: summary.latencyMs
+    })
   }
 
   /**

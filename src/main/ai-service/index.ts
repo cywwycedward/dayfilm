@@ -127,6 +127,17 @@ export class AiService {
     }
   }
 
+  /** 可用模型名列表；不可达时返回 null（供测试连接探针用）。 */
+  async listModels(): Promise<string[] | null> {
+    if (!this.client) return null
+    try {
+      const response = await this.client.models.list()
+      return response.data.map((model) => model.id)
+    } catch {
+      return null
+    }
+  }
+
   /**
    * 分类采样到项目
    */

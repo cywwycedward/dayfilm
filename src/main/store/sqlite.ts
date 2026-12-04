@@ -213,11 +213,12 @@ export class SqliteStore {
   }
   
   /**
-   * 读取某天的采样
+   * 读取某天的采样（含行 id 与项目 ID，按 t 升序）
    */
-  readDaySamples(date: string): Array<Sample & { projectId: number | null }> {
+  readDaySamples(date: string): Array<Sample & { id: number; projectId: number | null }> {
     const stmt = this.db.prepare(`
       SELECT 
+        id,
         day,
         t,
         exe,
@@ -229,7 +230,7 @@ export class SqliteStore {
       ORDER BY t ASC
     `)
     
-    return stmt.all(date) as Array<Sample & { projectId: number | null }>
+    return stmt.all(date) as Array<Sample & { id: number; projectId: number | null }>
   }
   
   /**
@@ -378,6 +379,51 @@ export class SqliteStore {
     return result.changes
   }
   
+  /**
+   * 写入一条项目摘要（A→B 切换时为 A 生成）。
+   */
+  createSummary(summary: {
+    projectId: number
+    content: string
+    startT: number
+    endT: number
+    confidence?: number | null
+    model?: string | null
+    latencyMs?: number | null
+  }): number {
+    const stmt = this.db.prepare(`
+      INSERT INTO summaries (project_id, content, start_t, end_t, confidence, model, latency_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `)
+    const result = stmt.run(
+      summary.projectId,
+      summary.content,
+      summary.startT,
+      summary.endT,
+      summary.confidence ?? null,
+      summary.model ?? null,
+      summary.latencyMs ?? null
+    )
+    return result.lastInsertRowid as number
+  }
+
+  /** 某项目最近一条摘要的内容（没有则 null）。 */
+  latestSummary(projectId: number): string | null {
+    const stmt = this.db.prepare(`
+      SELECT content FROM summaries
+      WHERE project_id = ?
+      ORDER BY end_t DESC, id DESC
+      LIMIT 1
+    `)
+    const row = stmt.get(projectId) as { content: string } | undefined
+    return row?.content ?? null
+  }
+
+  /** 删除全部截图记录（文件由调用方负责）。 */
+  clearScreenshots(): number {
+    return this.db.prepare('DELETE FROM screenshots').run().changes
+  }
+
   /**
    * 关闭数据库连接
    */

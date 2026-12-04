@@ -42,8 +42,11 @@ vi.mock('openai', () => {
     }
     this.chat = {
       completions: {
-        create: vi.fn().mockResolvedValue({
-          choices: [{ message: { content: '1' } }]
+        create: vi.fn(async ({ messages }: { messages: unknown }) => {
+          // 按窗口事实分流：Explorer 归 0（不属于项目），其余归项目 1
+          const text = JSON.stringify(messages)
+          const content = /进程：Explorer/.test(text) ? '0' : '1'
+          return { choices: [{ message: { content } }] }
         })
       }
     }
@@ -66,6 +69,8 @@ describe('CaptureCoordinator', () => {
     tempDir = mkdtempSync(join(tmpdir(), 'dayfilm-coordinator-test-'))
     
     store = new SqliteStore(join(tempDir, 'test.db'))
+    // 分类结果要写回 samples.project_id（外键），项目必须真实存在
+    store.createProject('Test Project', 'Test')
     
     screenshotService = new ScreenshotService({
       baseDir: tempDir,
@@ -263,5 +268,48 @@ describe('CaptureCoordinator', () => {
     expect(stored[0].t).toBe(1000)
     expect(stored[1].t).toBe(2000)
     expect(stored[2].t).toBe(3000)
+  })
+
+  test('项目切换时（A→B）为 A 生成摘要并写入 summaries 表', async () => {
+    store.createProject('Other', 'Other')
+    coordinator = new CaptureCoordinator({
+      screenshotService,
+      aiService,
+      store,
+      getProjects: () => [
+        { id: 1, name: 'Test Project', description: 'Test' },
+        { id: 2, name: 'Other', description: 'Other' }
+      ],
+      classificationEnabled: true
+    })
+
+    // 项目 1 的连续段（>1 分钟），然后切到 Explorer（不属于任何项目）
+    await coordinator.handleSample('2026-11-30', { t: 100_000, exe: 'Code', title: 'a.ts', idleMs: 0 })
+    await coordinator.handleSample('2026-11-30', { t: 130_000, exe: 'Code', title: 'b.ts', idleMs: 0 })
+    await coordinator.handleSample('2026-11-30', { t: 160_000, exe: 'Code', title: 'c.ts', idleMs: 0 })
+    await coordinator.handleSample('2026-11-30', { t: 190_000, exe: 'Explorer', title: 'Downloads', idleMs: 0 })
+
+    await vi.waitFor(() => {
+      expect(store.latestSummary(1)).not.toBeNull()
+    })
+  })
+
+  test('段太短（<1 分钟）不生成摘要', async () => {
+    coordinator = new CaptureCoordinator({
+      screenshotService,
+      aiService,
+      store,
+      getProjects: () => [
+        { id: 1, name: 'Test Project', description: 'Test' }
+      ],
+      classificationEnabled: true
+    })
+
+    await coordinator.handleSample('2026-11-30', { t: 100_000, exe: 'Code', title: 'a.ts', idleMs: 0 })
+    await coordinator.handleSample('2026-11-30', { t: 130_000, exe: 'Explorer', title: 'Downloads', idleMs: 0 })
+
+    // 让异步队列跑完：短段只生成分类，不生成摘要
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(store.latestSummary(1)).toBeNull()
   })
 })
