@@ -11,7 +11,7 @@
 import Database from 'better-sqlite3'
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
-import type { Sample } from '../../shared/types'
+import type { AiOpStats, Sample } from '../../shared/types'
 
 // ============================================================
 // 类型定义
@@ -43,6 +43,14 @@ export interface Summary {
   model: string
   latencyMs: number
   createdAt: number
+}
+
+/** AI 统计：每类操作的聚合（类型在 shared，主进程与界面共用口径）。 */
+export type { AiOpStats } from '../../shared/types'
+
+export interface AiStatsTotals {
+  classify: AiOpStats
+  summarize: AiOpStats
 }
 
 export interface MigrationResult {
@@ -175,6 +183,20 @@ export class SqliteStore {
       
       CREATE INDEX IF NOT EXISTS idx_summaries_project ON summaries(project_id);
       CREATE INDEX IF NOT EXISTS idx_summaries_time ON summaries(end_t DESC);
+      
+      -- ============================================================
+      -- AI 统计表（设计文档 5.1）
+      -- ============================================================
+      CREATE TABLE IF NOT EXISTS ai_stats (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        operation     TEXT    NOT NULL CHECK(operation IN ('classify', 'summarize')),
+        success       INTEGER NOT NULL CHECK(success IN (0, 1)),
+        latency_ms    INTEGER,
+        error_message TEXT,
+        created_at    INTEGER NOT NULL DEFAULT (strftime('%s', 'now') * 1000)
+      );
+      
+      CREATE INDEX IF NOT EXISTS idx_ai_stats_operation ON ai_stats(operation, created_at);
     `)
     
     // 初始化元数据（如果不存在）
@@ -422,6 +444,52 @@ export class SqliteStore {
   /** 删除全部截图记录（文件由调用方负责）。 */
   clearScreenshots(): number {
     return this.db.prepare('DELETE FROM screenshots').run().changes
+  }
+
+  /** 记录一次分类/摘要调用（成功或失败与耗时，设置页「今日统计」读它）。 */
+  recordAiStat(
+    operation: 'classify' | 'summarize',
+    success: boolean,
+    latencyMs: number | null,
+    errorMessage?: string | null
+  ): void {
+    const stmt = this.db.prepare(`
+      INSERT INTO ai_stats (operation, success, latency_ms, error_message)
+      VALUES (?, ?, ?, ?)
+    `)
+    stmt.run(operation, success ? 1 : 0, latencyMs, errorMessage ?? null)
+  }
+
+  /** 某个时间点以来的 AI 统计（设置页展示“今日”）。 */
+  aiStatsSince(sinceMs: number): AiStatsTotals {
+    const stmt = this.db.prepare(`
+      SELECT
+        operation,
+        COUNT(*) as count,
+        SUM(success) as success,
+        SUM(latency_ms) as totalMs
+      FROM ai_stats
+      WHERE created_at >= ?
+      GROUP BY operation
+    `)
+    const rows = stmt.all(sinceMs) as Array<{
+      operation: 'classify' | 'summarize'
+      count: number
+      success: number | null
+      totalMs: number | null
+    }>
+    const toStats = (operation: 'classify' | 'summarize'): AiOpStats => {
+      const row = rows.find((item) => item.operation === operation)
+      const success = row?.success ?? 0
+      return {
+        count: row?.count ?? 0,
+        success,
+        fail: (row?.count ?? 0) - success,
+        totalMs: row?.totalMs ?? 0,
+        avgMs: success > 0 ? Math.round((row?.totalMs ?? 0) / success) : null
+      }
+    }
+    return { classify: toStats('classify'), summarize: toStats('summarize') }
   }
 
   /**

@@ -34,7 +34,8 @@ const api: DayfilmApi = {
   deleteProject: (id) => ipcRenderer.invoke(IPC.deleteProject, id),
   localAiProbe: (config) => ipcRenderer.invoke(IPC.localAiProbe, config),
   screenshotStats: () => ipcRenderer.invoke(IPC.screenshotStats),
-  clearScreenshots: () => ipcRenderer.invoke(IPC.clearScreenshots)
+  clearScreenshots: () => ipcRenderer.invoke(IPC.clearScreenshots),
+  aiStats: () => ipcRenderer.invoke(IPC.aiStats)
 }
 
 contextBridge.exposeInMainWorld('dayfilm', api)

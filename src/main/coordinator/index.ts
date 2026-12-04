@@ -192,8 +192,17 @@ export class CaptureCoordinator {
 
       // 项目切换：A→B（B 可以是 null）时为 A 生成摘要
       this.onProjectClassified(pending.day, pending.sample.t, result.projectId)
+
+      // 统计：模型路径成功（含“不匹配任何项目”的 null），关键词降级算失败
+      this.config.store.recordAiStat(
+        'classify',
+        !result.reasoning?.startsWith('fallback:'),
+        result.latencyMs,
+        result.reasoning ?? null
+      )
     } catch (error) {
       console.error('[CaptureCoordinator] Classification error:', error)
+      this.config.store.recordAiStat('classify', false, null, error instanceof Error ? error.message : String(error))
       // 分类失败不影响采样
     }
   }
@@ -250,6 +259,14 @@ export class CaptureCoordinator {
       startTime: segment.startedAt,
       endTime: switchT
     })
+
+    // 统计：模型路径成功，确定性降级算失败（reasoning 标记）
+    this.config.store.recordAiStat(
+      'summarize',
+      !summary.reasoning?.startsWith('fallback:'),
+      summary.latencyMs,
+      summary.reasoning ?? null
+    )
 
     // 降级摘要（“在 X 中工作了 N 分钟”）也落库：内容是确定性的，不虚构
     const model = summary.usedImages ? 'local-vision' : 'local-text'

@@ -1,7 +1,7 @@
 import { IPC } from '../../shared/ipc'
 import type { Settings } from '../../shared/settings'
 import type { StorySuggestions } from '../../shared/stories'
-import type { DayRollup, EpisodeRef, LiveState, ScreenplayExport, SearchOutcome } from '../../shared/types'
+import type { AiOpStats, DayRollup, EpisodeRef, LiveState, ScreenplayExport, SearchOutcome } from '../../shared/types'
 
 /**
  * 受来源守卫包装的 invoke 通道：`IPC` 里除单向推送的 `tick` 之外全部。
@@ -33,7 +33,8 @@ export const GUARDED_CHANNELS = {
   deleteProject: IPC.deleteProject,
   localAiProbe: IPC.localAiProbe,
   screenshotStats: IPC.screenshotStats,
-  clearScreenshots: IPC.clearScreenshots
+  clearScreenshots: IPC.clearScreenshots,
+  aiStats: IPC.aiStats
 } as const
 
 export type GuardedChannel = (typeof GUARDED_CHANNELS)[keyof typeof GUARDED_CHANNELS]
@@ -116,6 +117,7 @@ export interface IpcDeps {
   localAiProbe(config: unknown): Promise<{ ok: boolean; detail: string }>
   screenshotStats(): { files: number; bytes: number }
   clearScreenshots(): { removed: number; bytes: number }
+  aiStats(): { classify: AiOpStats; summarize: AiOpStats }
 }
 
 /** 通道 → 实现。`Record<GuardedChannel, …>` 保证漏一个通道就编译不过。 */
@@ -146,7 +148,8 @@ export function createHandlers(deps: IpcDeps): Record<GuardedChannel, GuardedHan
     [IPC.deleteProject]: (id) => deps.deleteProject(id),
     [IPC.localAiProbe]: (config) => deps.localAiProbe(config),
     [IPC.screenshotStats]: () => deps.screenshotStats(),
-    [IPC.clearScreenshots]: () => deps.clearScreenshots()
+    [IPC.clearScreenshots]: () => deps.clearScreenshots(),
+    [IPC.aiStats]: () => deps.aiStats()
   }
 }
 

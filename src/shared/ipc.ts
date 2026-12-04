@@ -1,6 +1,6 @@
 import type { Settings } from './settings'
 import type { StorySuggestions } from './stories'
-import type { DayRollup, EpisodeRef, LiveState, SceneMark, ScreenplayExport, SearchOutcome } from './types'
+import type { AiOpStats, DayRollup, EpisodeRef, LiveState, SceneMark, ScreenplayExport, SearchOutcome } from './types'
 
 /** Project (from SQLite, different from ProjectRule in settings) */
 export interface Project {
@@ -40,7 +40,8 @@ export const IPC = {
   // 本地项目 AI 与截图（v5）
   localAiProbe: 'dayfilm:local-ai-probe',
   screenshotStats: 'dayfilm:screenshot-stats',
-  clearScreenshots: 'dayfilm:clear-screenshots'
+  clearScreenshots: 'dayfilm:clear-screenshots',
+  aiStats: 'dayfilm:ai-stats'
 } as const
 
 /** preload 通过 contextBridge 暴露到 window.dayfilm 的接口。 */
@@ -93,6 +94,8 @@ export interface DayfilmApi {
   screenshotStats(): Promise<{ files: number; bytes: number }>
   /** 删除全部截图（文件与数据库记录），返回删除的文件数与字节数。 */
   clearScreenshots(): Promise<{ removed: number; bytes: number }>
+  /** 今日 AI 调用统计（分类与摘要的成功/失败/耗时）。 */
+  aiStats(): Promise<{ classify: AiOpStats; summarize: AiOpStats }>
 }
 
 /** 主进程推给界面的放映切换事件（全局快捷键 Ctrl+Alt+P）。 */

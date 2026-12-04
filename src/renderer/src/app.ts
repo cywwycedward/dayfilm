@@ -3000,6 +3000,20 @@ async function probeLocalAiConnection(): Promise<void> {
   }
 }
 
+/** 设置页的「今日 AI 统计」：分类/摘要的次数、成功失败与均耗时。 */
+async function renderAiStats(): Promise<void> {
+  try {
+    const stats = await state.source.aiStats()
+    const line = (label: string, op: { count: number; success: number; fail: number; avgMs: number | null }): string =>
+      op.count === 0
+        ? `${label} 0 次`
+        : `${label} ${op.count} 次（成功 ${op.success} · 失败 ${op.fail}${op.avgMs !== null ? ` · 均耗时 ${op.avgMs} ms` : ''}）`
+    ui.localAiStats.textContent = `今日 AI 统计：${line('分类', stats.classify)} · ${line('摘要', stats.summarize)}`
+  } catch {
+    ui.localAiStats.textContent = '今日 AI 统计：读取失败'
+  }
+}
+
 /* 截图存储（v5） ------------------------------------------------------ */
 
 async function renderShotStats(): Promise<void> {
@@ -3620,6 +3634,7 @@ function bindEvents(): void {
     if (!section) return
     state.settingsSection = section
     renderSettingsSection()
+    if (section === 'projects') void renderAiStats()
   })
   ui.modeDay.addEventListener('click', () => setMode('day'))
   ui.modeWeek.addEventListener('click', () => setMode('week'))
@@ -3787,6 +3802,7 @@ export async function boot(): Promise<void> {
   renderCandidates()
   renderLive()
   void renderShotStats()
+  void renderAiStats()
   setSpeed(state.speed)
   setPlayButton(false)
   measure()

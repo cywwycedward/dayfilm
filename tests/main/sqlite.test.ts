@@ -37,6 +37,7 @@ describe('SqliteStore', () => {
       expect(tables).toContain('projects')
       expect(tables).toContain('screenshots')
       expect(tables).toContain('summaries')
+      expect(tables).toContain('ai_stats')
     })
 
     test('初始化元数据', () => {
@@ -253,6 +254,29 @@ describe('SqliteStore', () => {
         .get(sampleId) as { project_id: number | null }
 
       expect(sample.project_id).toBeNull()
+    })
+  })
+
+  describe('AI 统计', () => {
+    test('记录并聚合 classify / summarize 的成功、失败与耗时', () => {
+      store.recordAiStat('classify', true, 120)
+      store.recordAiStat('classify', true, 80)
+      store.recordAiStat('classify', false, null, 'timeout')
+      store.recordAiStat('summarize', true, 500)
+      store.recordAiStat('summarize', false, null, 'fallback:deterministic')
+
+      const stats = store.aiStatsSince(0)
+      expect(stats.classify).toEqual({ count: 3, success: 2, fail: 1, totalMs: 200, avgMs: 100 })
+      expect(stats.summarize).toEqual({ count: 2, success: 1, fail: 1, totalMs: 500, avgMs: 500 })
+    })
+
+    test('since 只统计之后的时间点；没有记录时归零', () => {
+      const now = Date.now()
+      store.recordAiStat('classify', true, 10)
+      const empty = store.aiStatsSince(now + 1)
+      expect(empty.classify).toEqual({ count: 0, success: 0, fail: 0, totalMs: 0, avgMs: null })
+      expect(empty.summarize).toEqual({ count: 0, success: 0, fail: 0, totalMs: 0, avgMs: null })
+      expect(store.aiStatsSince(0).classify.count).toBe(1)
     })
   })
 })

@@ -104,6 +104,17 @@ export interface ScreenplayExport {
   path: string
 }
 
+/** AI 调用统计的单类操作聚合（设置页「今日统计」）。 */
+export interface AiOpStats {
+  count: number
+  success: number
+  fail: number
+  /** 成功请求的总耗时（毫秒） */
+  totalMs: number
+  /** 成功请求的均耗时；没有成功请求时为 null */
+  avgMs: number | null
+}
+
 /** 一条命中的理由：真正命中的词（小写）与真正起作用的日期。 */
 export interface SearchReason {
   tokens: string[]

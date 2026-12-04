@@ -296,6 +296,11 @@ describe('CaptureCoordinator', () => {
     await vi.waitFor(() => {
       expect(store.latestSummary(1)).not.toBeNull()
     })
+
+    // 统计落库：4 次分类（3 成功 + 1 个“无项目”也算模型成功）、1 次摘要
+    const stats = store.aiStatsSince(0)
+    expect(stats.classify).toMatchObject({ count: 4, success: 4 })
+    expect(stats.summarize).toMatchObject({ count: 1, success: 1 })
   })
 
   test('段太短（<1 分钟）不生成摘要', async () => {

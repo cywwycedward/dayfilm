@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { IPC } from '../shared/ipc'
 import type { Settings } from '../shared/settings'
 import { storyCandidates, type StorySuggestions } from '../shared/stories'
-import type { DayRollup, LiveState, Sample, ScreenplayExport } from '../shared/types'
+import type { AiOpStats, DayRollup, LiveState, Sample, ScreenplayExport } from '../shared/types'
 import { aiConfigured, probeModel, suggestStoriesWithModel } from './ai'
 import { AiService } from './ai-service'
 import { CaptureCoordinator } from './coordinator'
@@ -425,7 +425,8 @@ function registerIpc(): void {
     },
     localAiProbe: (config) => probeLocalAi(config),
     screenshotStats: () => screenshotUsage(),
-    clearScreenshots: () => clearAllScreenshots()
+    clearScreenshots: () => clearAllScreenshots(),
+    aiStats: () => aiStatsToday()
   })
   // 通道清单是单一来源：新增通道却漏给守卫，tests/main/ipc.test.ts 会失败。
   for (const channel of Object.values(GUARDED_CHANNELS)) handleIpc(channel, handlers[channel])
@@ -598,6 +599,13 @@ function clearAllScreenshots(): { removed: number; bytes: number } {
   }
   sqliteStore.clearScreenshots()
   return { removed: before.files, bytes: before.bytes }
+}
+
+/** 今日（本地零点起）的 AI 调用统计。 */
+function aiStatsToday(): { classify: AiOpStats; summarize: AiOpStats } {
+  const start = new Date()
+  start.setHours(0, 0, 0, 0)
+  return sqliteStore.aiStatsSince(start.getTime())
 }
 
 function startCapture(): void {

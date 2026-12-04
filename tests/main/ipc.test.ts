@@ -82,7 +82,11 @@ function fakeDeps(): IpcDeps & { calls: Array<[string, unknown[]]> } {
     deleteProject: track('deleteProject', undefined),
     localAiProbe: track('localAiProbe', Promise.resolve({ ok: false, detail: '未配置' })),
     screenshotStats: track('screenshotStats', { files: 0, bytes: 0 }),
-    clearScreenshots: track('clearScreenshots', { removed: 0, bytes: 0 })
+    clearScreenshots: track('clearScreenshots', { removed: 0, bytes: 0 }),
+    aiStats: track('aiStats', {
+      classify: { count: 0, success: 0, fail: 0, totalMs: 0, avgMs: null },
+      summarize: { count: 0, success: 0, fail: 0, totalMs: 0, avgMs: null }
+    })
   }
 }
 

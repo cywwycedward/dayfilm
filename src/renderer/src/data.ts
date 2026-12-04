@@ -6,7 +6,7 @@ import type { DayfilmApi, Project } from '../../shared/ipc'
 import { matchProject } from '../../shared/projects'
 import { DEFAULT_SETTINGS, type Settings } from '../../shared/settings'
 import { storyCandidates, type StorySuggestions } from '../../shared/stories'
-import type { DayRollup, EpisodeRef, LiveState, SceneMark, SearchHit, SearchOutcome } from '../../shared/types'
+import type { DayRollup, EpisodeRef, LiveState, SceneMark, SearchHit, SearchOutcome, AiOpStats } from '../../shared/types'
 import { buildMockDay, buildMockLive, mockDates } from './mock'
 import { fmtClock, fmtDuration, isoDate, startOfDay } from './lib/time'
 import { formatEdl } from './lib/edl'
@@ -61,6 +61,8 @@ export interface DayfilmSource {
   screenshotStats(): Promise<{ files: number; bytes: number }>
   /** 删除全部截图。 */
   clearScreenshots(): Promise<{ removed: number; bytes: number }>
+  /** 今日 AI 调用统计。 */
+  aiStats(): Promise<{ classify: AiOpStats; summarize: AiOpStats }>
 }
 
 /**
@@ -103,7 +105,8 @@ function liveSource(api: DayfilmApi): DayfilmSource {
     deleteProject: (id) => exposed.deleteProject?.(id) ?? missing('deleteProject'),
     localAiProbe: (config) => exposed.localAiProbe?.(config) ?? missing('localAiProbe'),
     screenshotStats: () => exposed.screenshotStats?.() ?? missing('screenshotStats'),
-    clearScreenshots: () => exposed.clearScreenshots?.() ?? missing('clearScreenshots')
+    clearScreenshots: () => exposed.clearScreenshots?.() ?? missing('clearScreenshots'),
+    aiStats: () => exposed.aiStats?.() ?? missing('aiStats')
   }
 }
 
@@ -366,7 +369,11 @@ function mockSource(): DayfilmSource {
     },
     localAiProbe: async () => ({ ok: false, detail: '演示环境：不支持本地 AI' }),
     screenshotStats: async () => ({ files: 0, bytes: 0 }),
-    clearScreenshots: async () => ({ removed: 0, bytes: 0 })
+    clearScreenshots: async () => ({ removed: 0, bytes: 0 }),
+    aiStats: async () => ({
+      classify: { count: 0, success: 0, fail: 0, totalMs: 0, avgMs: null },
+      summarize: { count: 0, success: 0, fail: 0, totalMs: 0, avgMs: null }
+    })
   }
 }
 

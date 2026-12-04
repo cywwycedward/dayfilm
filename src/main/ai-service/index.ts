@@ -52,6 +52,8 @@ export interface SummarizeResult {
   confidence: number
   latencyMs: number
   usedImages: boolean      // 是否使用了图像
+  /** 降级原因（'fallback:*'）；模型路径成功时为 undefined */
+  reasoning?: string
 }
 
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]']
@@ -320,7 +322,8 @@ ${titleSummary}
       summary,
       confidence: 0.3,
       latencyMs: Date.now() - startTime,
-      usedImages: false
+      usedImages: false,
+      reasoning: 'fallback:deterministic'
     }
   }
 
