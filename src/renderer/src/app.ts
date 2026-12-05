@@ -2755,8 +2755,13 @@ function renderProjectList(): void {
 }
 
 async function addProjectDialog(): Promise<void> {
+  console.log('[addProjectDialog] 开始')
   const name = prompt('项目名称（最多 32 字）')
-  if (!name || name.trim().length === 0) return
+  console.log('[addProjectDialog] name:', name)
+  if (!name || name.trim().length === 0) {
+    console.log('[addProjectDialog] 用户取消或输入为空')
+    return
+  }
   
   if (name.length > 32) {
     setPanelStatus('项目名最多 32 字', 'error')
@@ -2764,16 +2769,20 @@ async function addProjectDialog(): Promise<void> {
   }
   
   const description = prompt('项目描述（最多 200 字）') || ''
+  console.log('[addProjectDialog] description:', description)
   if (description.length > 200) {
     setPanelStatus('描述最多 200 字', 'error')
     return
   }
   
   try {
+    console.log('[addProjectDialog] 调用 createProject:', name.trim(), description.trim())
     await state.source.createProject(name.trim(), description.trim())
     await loadProjects()
     setPanelStatus('项目已添加', 'ok')
+    console.log('[addProjectDialog] 成功')
   } catch (err) {
+    console.error('[addProjectDialog] 失败:', err)
     setPanelStatus(`添加失败: ${err}`, 'error')
   }
 }
