@@ -4,8 +4,12 @@ import {
   AUTO_EXTRA_OPTIONS,
   DEFAULT_SETTINGS,
   RETENTION_OPTIONS,
+  SAMPLE_INTERVAL_OPTIONS,
+  SUMMARY_WINDOW_OPTIONS,
   type AiSettings,
   type HudSettings,
+  type LocalAiModelSettings,
+  type LocalAiSettings,
   type ProjectRule,
   type Settings,
   type SoundSettings
@@ -15,6 +19,15 @@ import { describeError } from '../errors'
 const RETENTION_VALUES: readonly number[] = RETENTION_OPTIONS.map((option) => option.value)
 /** 自动花絮阈值只接受这几个值（0 = 关闭）。 */
 const AUTO_EXTRA_VALUES: readonly number[] = AUTO_EXTRA_OPTIONS.map((option) => option.value)
+/** 采样/截图周期只接受这几个值。 */
+const SAMPLE_INTERVAL_VALUES: readonly number[] = SAMPLE_INTERVAL_OPTIONS.map((option) => option.value)
+/** 摘要回看窗口只接受这几个值（分钟）。 */
+const SUMMARY_WINDOW_VALUES: readonly number[] = SUMMARY_WINDOW_OPTIONS.map((option) => option.value)
+/** 本地 AI 请求超时上下界（毫秒）。 */
+const MIN_AI_TIMEOUT_MS = 5_000
+const MAX_AI_TIMEOUT_MS = 120_000
+/** 本地项目 AI 只允许 loopback 主机。 */
+const LOOPBACK_HOSTS: readonly string[] = ['localhost', '127.0.0.1', '[::1]']
 const SOUND_MODES: readonly SoundSettings['mode'][] = ['projector', 'cuts']
 const MAX_TERM_LENGTH = 64
 const MAX_TERMS = 100
@@ -33,6 +46,20 @@ function normalizeRetention(value: unknown, fallback: number): number {
 /** 自动花絮阈值：只认白名单里的秒数，其它值回落到上一份合法值。 */
 function normalizeAutoExtra(value: unknown, fallback: number): number {
   return typeof value === 'number' && AUTO_EXTRA_VALUES.includes(value) ? value : fallback
+}
+
+/** 采样/截图周期：只认 2/5/10 秒。 */
+function normalizeSampleInterval(value: unknown, fallback: number): number {
+  return typeof value === 'number' && SAMPLE_INTERVAL_VALUES.includes(value) ? value : fallback
+}
+
+/** 本地项目 AI 基址必须是 loopback http(s)；空串表示未配置。 */
+function isLoopbackUrl(value: string): boolean {
+  try {
+    return LOOPBACK_HOSTS.includes(new URL(value).hostname)
+  } catch {
+    return false
+  }
 }
 
 /** 音量夹到 0..1，并保留两位小数。 */
@@ -145,6 +172,89 @@ function normalizeAi(value: unknown, base: AiSettings): AiSettings | null {
   }
 }
 
+/**
+ * 本地项目 AI（v5.1 双模型）：baseUrl 非空时必须同时满足 http(s) 与 loopback；
+ * timeoutMs 夹到 5s–120s；minConfidence 夹到 0–1。
+ * 旧扁平字段迁移：
+ * - v5 单模型 { baseUrl, model, timeoutMs, summaryWindowMin } → summarize（旧值通常是 chat 模型）；
+ * - v5.1 早期扁平 { classifyModel, summaryModel, keepAliveSec } → 分别并入 classify/summarize（keepAliveSec 废弃）。
+ * 嵌套块（classify/summarize）存在时逐字段覆盖迁移结果，旧值不丢失。
+ */
+function normalizeLocalAi(value: unknown, base: LocalAiSettings): LocalAiSettings | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+
+  // 旧扁平字段（存在时作为迁移基值）
+  const legacyBaseUrl = normalizeLine(record.baseUrl, MAX_BASE_URL, '')
+  const legacyModel = normalizeLine(record.model, MAX_MODEL, '')
+  const legacyClassifyModel = normalizeLine(record.classifyModel, MAX_MODEL, '')
+  const legacySummaryModel = normalizeLine(record.summaryModel, MAX_MODEL, '')
+  const legacyTimeout =
+    typeof record.timeoutMs === 'number' && Number.isFinite(record.timeoutMs)
+      ? Math.round(Math.min(MAX_AI_TIMEOUT_MS, Math.max(MIN_AI_TIMEOUT_MS, record.timeoutMs)))
+      : null
+  const legacyWindow =
+    typeof record.summaryWindowMin === 'number' && SUMMARY_WINDOW_VALUES.includes(record.summaryWindowMin)
+      ? record.summaryWindowMin
+      : null
+
+  const sharedUrl = legacyBaseUrl.length > 0 ? legacyBaseUrl : ''
+  const classifyBase: LocalAiModelSettings = {
+    baseUrl: sharedUrl || base.classify.baseUrl,
+    model: legacyClassifyModel || base.classify.model,
+    timeoutMs: legacyTimeout ?? base.classify.timeoutMs
+  }
+  const summarizeBase: LocalAiModelSettings = {
+    baseUrl: sharedUrl || base.summarize.baseUrl,
+    model: legacySummaryModel || legacyModel || base.summarize.model,
+    timeoutMs: legacyTimeout ?? base.summarize.timeoutMs
+  }
+
+  const classify = normalizeModelSettings(record.classify, classifyBase)
+  const summarize = normalizeModelSettings(record.summarize, summarizeBase)
+
+  const classifyRecord =
+    typeof record.classify === 'object' && record.classify !== null && !Array.isArray(record.classify)
+      ? (record.classify as Record<string, unknown>)
+      : null
+  const summarizeRecord =
+    typeof record.summarize === 'object' && record.summarize !== null && !Array.isArray(record.summarize)
+      ? (record.summarize as Record<string, unknown>)
+      : null
+
+  const minConfidence =
+    typeof classifyRecord?.minConfidence === 'number' && Number.isFinite(classifyRecord.minConfidence)
+      ? Math.min(1, Math.max(0, classifyRecord.minConfidence))
+      : base.classify.minConfidence
+  const summaryWindowMin =
+    typeof summarizeRecord?.summaryWindowMin === 'number' && SUMMARY_WINDOW_VALUES.includes(summarizeRecord.summaryWindowMin)
+      ? summarizeRecord.summaryWindowMin
+      : (legacyWindow ?? base.summarize.summaryWindowMin)
+
+  return {
+    enabled: normalizeBool(record.enabled, base.enabled),
+    classify: { ...classify, minConfidence },
+    summarize: { ...summarize, summaryWindowMin }
+  }
+}
+
+/** 单个模型的配置块：loopback 白名单、模型名单行化、超时夹紧；不是对象时回落。 */
+function normalizeModelSettings(value: unknown, base: LocalAiModelSettings): LocalAiModelSettings {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { ...base }
+  const record = value as Record<string, unknown>
+  const rawUrl = normalizeLine(record.baseUrl, MAX_BASE_URL, base.baseUrl)
+  const baseUrl = rawUrl.length === 0 || (HTTP_URL.test(rawUrl) && isLoopbackUrl(rawUrl)) ? rawUrl : base.baseUrl
+  const timeoutMs =
+    typeof record.timeoutMs === 'number' && Number.isFinite(record.timeoutMs)
+      ? Math.round(Math.min(MAX_AI_TIMEOUT_MS, Math.max(MIN_AI_TIMEOUT_MS, record.timeoutMs)))
+      : base.timeoutMs
+  return {
+    baseUrl,
+    model: normalizeLine(record.model, MAX_MODEL, base.model),
+    timeoutMs
+  }
+}
+
 /** 字段级回落：缺失或类型不符的字段取 base 的同名字段。 */
 export function normalizeSettings(raw: unknown, base: Settings = DEFAULT_SETTINGS): Settings {
   const record = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
@@ -153,6 +263,7 @@ export function normalizeSettings(raw: unknown, base: Settings = DEFAULT_SETTING
   const hud = normalizeHud(record.hud, base.hud)
   const sound = normalizeSound(record.sound, base.sound)
   const ai = normalizeAi(record.ai, base.ai)
+  const localAi = normalizeLocalAi(record.localAi, base.localAi)
   return {
     retentionDays: normalizeRetention(record.retentionDays, base.retentionDays),
     redactTerms: terms ?? [...base.redactTerms],
@@ -162,7 +273,9 @@ export function normalizeSettings(raw: unknown, base: Settings = DEFAULT_SETTING
     hud: hud ?? { ...base.hud },
     autoExtraUnderSec: normalizeAutoExtra(record.autoExtraUnderSec, base.autoExtraUnderSec),
     sound: sound ?? { ...base.sound },
-    ai: ai ?? { ...base.ai }
+    ai: ai ?? { ...base.ai },
+    localAi: localAi ?? { ...base.localAi },
+    sampleIntervalSec: normalizeSampleInterval(record.sampleIntervalSec, base.sampleIntervalSec)
   }
 }
 
@@ -246,6 +359,7 @@ export class SettingsStore {
     const hud = 'hud' in record ? normalizeHud(record.hud, current.hud) : null
     const sound = 'sound' in record ? normalizeSound(record.sound, current.sound) : null
     const ai = 'ai' in record ? normalizeAi(record.ai, current.ai) : null
+    const localAi = 'localAi' in record ? normalizeLocalAi(record.localAi, current.localAi) : null
     const next: Settings = {
       retentionDays: normalizeRetention(record.retentionDays, current.retentionDays),
       redactTerms: terms ?? current.redactTerms,
@@ -255,7 +369,9 @@ export class SettingsStore {
       hud: hud ?? { ...current.hud },
       autoExtraUnderSec: normalizeAutoExtra(record.autoExtraUnderSec, current.autoExtraUnderSec),
       sound: sound ?? { ...current.sound },
-      ai: ai ?? { ...current.ai }
+      ai: ai ?? { ...current.ai },
+      localAi: localAi ?? { ...current.localAi },
+      sampleIntervalSec: normalizeSampleInterval(record.sampleIntervalSec, current.sampleIntervalSec)
     }
     this.save(next)
     return next

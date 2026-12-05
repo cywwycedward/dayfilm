@@ -15,6 +15,7 @@
 | 切分层 | `src/main/reel` | 采样 → 镜头、汇总、题材、检索；`rules` 定口径，`aggregate` 增量聚合，`cache` 按日 LRU，`search` 归一化 + 多词 + 时间词 | 无 Electron |
 | 语义层 | `src/shared/stories`、`src/renderer/src/lib/discover` | 标题归一化与实体抽取、故事线候选、剪辑发现；纯函数，同输入同输出 | 无 Electron、无网络 |
 | 模型层 | `src/main/ai` | 用户显式触发时调用 OpenAI 兼容端点，只产出可核对的候选；超时与失败一律降级 | `openai` SDK；主进程唯一网络出口 |
+| 项目 AI 层（v5，未接线） | `src/main/store/sqlite`, `src/main/store/migration`, `src/main/screenshot`, `src/main/ai-service`, `src/main/coordinator` | SQLite 项目/截图/摘要存储与迁移、窗口级截图、Ollama 分类与摘要、异步协调队列 | `better-sqlite3`, `active-win`, `screenshot-desktop`, `sharp`, `openai`；仅 loopback。**运行时未启用：`coordinator = null`** |
 | 导出层 | `src/main/edl`, `src/main/pdf`, `src/main/export`, `src/main/save-image` | 剧本 Markdown、CMX3600 EDL、PDF、PNG 的生成与写盘 | Node fs |
 | 接口层 | `src/main/index.ts`, `src/main/ipc`, `src/main/security`, `src/preload` | Electron 生命周期、通道登记、来源守卫、向两个窗口推送状态 | Electron |
 | 常驻界面 | `src/main/tray`, `src/main/hud`, `src/main/shortcuts`, `src/main/window-chrome` | 三态托盘、置顶 HUD 窗口、全局快捷键、无边框窗口按钮 | Electron |

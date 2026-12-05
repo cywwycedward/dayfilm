@@ -220,8 +220,14 @@
               <h2 id="listHeading">最近镜头</h2>
               <span id="listCount"></span>
             </header>
+            <div class="kv kv--tight" id="projectFilterRow" hidden>
+              <label class="kv__label" for="projectFilter">项目筛选</label>
+              <select class="kv__input" id="projectFilter">
+                <option value="">所有项目</option>
+              </select>
+            </div>
             <div class="recent__cols" aria-hidden="true">
-              <span>时间码</span><span>镜头标题</span><span>进程</span><span>时长</span>
+              <span>时间码</span><span>镜头标题</span><span>项目</span><span>进程</span><span>时长</span>
             </div>
             <p class="empty" id="searchNote" hidden>部分日期已超出保留范围，仅检索仍保留的记录</p>
             <div class="recent" id="listScroll">
@@ -336,8 +342,7 @@
           <div class="panel__body">
             <nav class="panel__nav" id="settingsNav" aria-label="设置分区">
               <button class="nav-item" type="button" data-section="collect">采集</button>
-              <button class="nav-item" type="button" data-section="projects" aria-label="项目">项目<span class="nav-item__count" id="navCountProjects" aria-hidden="true"></span></button>
-              <button class="nav-item" type="button" data-section="model">模型</button>
+              <button class="nav-item" type="button" data-section="projects" aria-label="项目">AI 与项目<span class="nav-item__count" id="navCountProjects" aria-hidden="true"></span></button>
               <button class="nav-item" type="button" data-section="resident">常驻</button>
               <button class="nav-item" type="button" data-section="system">系统</button>
             </nav>
@@ -347,6 +352,10 @@
                 <div class="kv kv--tight">
                   <span class="kv__label">保留期</span>
                   <div class="fieldset__select" id="settingRetention"></div>
+                </div>
+                <div class="kv kv--tight">
+                  <span class="kv__label">采样周期</span>
+                  <div class="fieldset__select" id="settingInterval"></div>
                 </div>
                 <div class="pane__block">
                   <div class="terms" id="termChips"></div>
@@ -359,23 +368,58 @@
                     <p class="disclosure__body" id="builtinTerms"></p>
                   </details>
                 </div>
+                <div class="pane__block">
+                  <h3>截图存储</h3>
+                  <p class="note-line" id="shotStats">统计中…</p>
+                  <button class="btn btn--outline" id="clearShots" type="button">清空全部截图</button>
+                </div>
               </section>
 
               <section class="pane" data-pane="projects" hidden>
-                <div class="ptable" id="projectCards"></div>
-                <form class="inline-form" id="projectForm">
-                  <label>项目名<input id="projectName" type="text" autocomplete="off" /></label>
-                  <label>关键词（逗号分隔）<input id="projectTerms" type="text" autocomplete="off" /></label>
-                  <button class="btn btn--primary" type="submit">添加</button>
-                </form>
-                <div class="row-actions">
-                  <button class="btn btn--outline" id="findCandidates" type="button">找候选</button>
-                </div>
-                <div class="candidates" id="candidateList"></div>
-                <p class="note-line" id="candidateHint" role="status" hidden></p>
-              </section>
+                <h3>项目管理</h3>
+                <div class="project-list" id="projectList"></div>
+                <button class="btn btn--primary" id="addProject" type="button">添加项目</button>
 
-              <section class="pane" data-pane="model" hidden>
+                <h3 style="margin-top: 24px">AI 分类与摘要（两个本地模型）</h3>
+                <label class="switch"><input type="checkbox" id="localAiEnabled" /><span>启用 AI 分类与截图</span></label>
+
+                <h4>分类模型（Decision / systemone）</h4>
+                <div class="kv">
+                  <label class="kv__label" for="localAiClassifyUrl">地址（仅本机）</label>
+                  <input class="kv__input" id="localAiClassifyUrl" type="text" placeholder="http://127.0.0.1:11434" autocomplete="off" spellcheck="false" />
+                  <label class="kv__label" for="localAiClassifyModel">模型</label>
+                  <input class="kv__input" id="localAiClassifyModel" type="text" placeholder="d1-omni:600m" autocomplete="off" spellcheck="false" />
+                  <label class="kv__label" for="localAiClassifyTimeout">超时（毫秒）</label>
+                  <input class="kv__input" id="localAiClassifyTimeout" type="number" min="5000" max="120000" step="1000" />
+                  <label class="kv__label" for="localAiMinConfidence">最低置信度（0–1）</label>
+                  <input class="kv__input" id="localAiMinConfidence" type="number" min="0" max="1" step="0.05" />
+                </div>
+                <div class="row-actions">
+                  <button class="btn btn--outline" id="localAiProbeClassify" type="button">测试分类</button>
+                </div>
+
+                <h4>摘要模型（Vision Chat）</h4>
+                <div class="kv">
+                  <label class="kv__label" for="localAiSummaryUrl">地址（仅本机）</label>
+                  <input class="kv__input" id="localAiSummaryUrl" type="text" placeholder="http://127.0.0.1:11434/v1" autocomplete="off" spellcheck="false" />
+                  <label class="kv__label" for="localAiSummaryModel">模型</label>
+                  <input class="kv__input" id="localAiSummaryModel" type="text" placeholder="qwen3-vl:2b" autocomplete="off" spellcheck="false" />
+                  <label class="kv__label" for="localAiSummaryTimeout">超时（毫秒）</label>
+                  <input class="kv__input" id="localAiSummaryTimeout" type="number" min="5000" max="120000" step="1000" />
+                  <span class="kv__label">摘要回看窗口</span>
+                  <div class="fieldset__select" id="localAiWindow"></div>
+                </div>
+                <div class="row-actions">
+                  <button class="btn btn--outline" id="localAiProbeSummary" type="button">测试摘要</button>
+                </div>
+
+                <div class="row-actions">
+                  <button class="btn btn--primary" id="localAiSave" type="button">保存</button>
+                </div>
+                <p class="note-line" id="localAiStatus" role="status"></p>
+                <p class="note-line" id="localAiStats" role="status">今日 AI 统计：—</p>
+
+                <h3 style="margin-top: 24px">故事线模型通道</h3>
                 <label class="switch"><input type="checkbox" id="aiEnabled" /><span>启用</span></label>
                 <div class="kv">
                   <label class="kv__label" for="aiBaseUrl">接口</label>
@@ -394,6 +438,11 @@
                   <button class="btn btn--outline" id="aiCandidates" type="button">用模型补充候选</button>
                   <p class="note-line" id="aiStatus" role="status"></p>
                   <p class="note-line note-line--warn">标题摘要会发往该接口</p>
+                </div>
+                <div class="pane__block">
+                  <button class="btn btn--outline" id="findCandidates" type="button">从最近 30 天找候选</button>
+                  <div class="candidates" id="candidateList"></div>
+                  <p class="note-line" id="candidateHint" role="status" hidden></p>
                 </div>
               </section>
 

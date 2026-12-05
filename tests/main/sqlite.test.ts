@@ -37,6 +37,7 @@ describe('SqliteStore', () => {
       expect(tables).toContain('projects')
       expect(tables).toContain('screenshots')
       expect(tables).toContain('summaries')
+      expect(tables).toContain('ai_stats')
     })
 
     test('初始化元数据', () => {
@@ -162,15 +163,28 @@ describe('SqliteStore', () => {
       }
 
       const sampleId = store.appendSample('2026-11-30', mockSample)
-      store.attachScreenshot(sampleId, 'screenshots/2026-11-30/1732982400000.jpg', 102400)
+      store.attachScreenshot(sampleId, 'screenshots/2026-11-30/1732982400000.jpg', 102400, 1920, 1080)
 
       // 验证截图已插入
-      const count = store['db']
-        .prepare('SELECT COUNT(*) FROM screenshots WHERE sample_id = ?')
-        .pluck()
-        .get(sampleId) as number
+      const screenshots = store.getScreenshots(sampleId)
+      expect(screenshots).toHaveLength(1)
+      expect(screenshots[0].path).toBe('screenshots/2026-11-30/1732982400000.jpg')
+    })
 
-      expect(count).toBe(1)
+    test('获取采样的所有截图', () => {
+      const mockSample: Sample = {
+        t: 1732982400000,
+        exe: 'Code',
+        title: 'test',
+        idleMs: 0
+      }
+
+      const sampleId = store.appendSample('2026-11-30', mockSample)
+      store.attachScreenshot(sampleId, 'screenshots/1.jpg', 100)
+      store.attachScreenshot(sampleId, 'screenshots/2.jpg', 200)
+
+      const screenshots = store.getScreenshots(sampleId)
+      expect(screenshots).toHaveLength(2)
     })
 
     test('采样删除时级联删除截图', () => {
@@ -195,6 +209,28 @@ describe('SqliteStore', () => {
 
       expect(count).toBe(0)
     })
+    
+    test('清理指定日期之前的截图', () => {
+      const sample1: Sample = { t: 1, exe: 'A', title: 'a', idleMs: 0 }
+      const sample2: Sample = { t: 2, exe: 'B', title: 'b', idleMs: 0 }
+      const sample3: Sample = { t: 3, exe: 'C', title: 'c', idleMs: 0 }
+
+      const id1 = store.appendSample('2026-11-28', sample1)
+      const id2 = store.appendSample('2026-11-29', sample2)
+      const id3 = store.appendSample('2026-11-30', sample3)
+
+      store.attachScreenshot(id1, 'screenshots/1.jpg', 100)
+      store.attachScreenshot(id2, 'screenshots/2.jpg', 100)
+      store.attachScreenshot(id3, 'screenshots/3.jpg', 100)
+
+      // 清理 2026-11-30 之前的截图
+      const deleted = store.cleanupScreenshotsBefore('2026-11-30')
+      expect(deleted).toBe(2)
+
+      // 验证只剩下 2026-11-30 的截图
+      const remaining = store.getScreenshots(id3)
+      expect(remaining).toHaveLength(1)
+    })
   })
 
   describe('外键约束', () => {
@@ -218,6 +254,29 @@ describe('SqliteStore', () => {
         .get(sampleId) as { project_id: number | null }
 
       expect(sample.project_id).toBeNull()
+    })
+  })
+
+  describe('AI 统计', () => {
+    test('记录并聚合 classify / summarize 的成功、失败与耗时', () => {
+      store.recordAiStat('classify', true, 120)
+      store.recordAiStat('classify', true, 80)
+      store.recordAiStat('classify', false, null, 'timeout')
+      store.recordAiStat('summarize', true, 500)
+      store.recordAiStat('summarize', false, null, 'fallback:deterministic')
+
+      const stats = store.aiStatsSince(0)
+      expect(stats.classify).toEqual({ count: 3, success: 2, fail: 1, totalMs: 200, avgMs: 100 })
+      expect(stats.summarize).toEqual({ count: 2, success: 1, fail: 1, totalMs: 500, avgMs: 500 })
+    })
+
+    test('since 只统计之后的时间点；没有记录时归零', () => {
+      const now = Date.now()
+      store.recordAiStat('classify', true, 10)
+      const empty = store.aiStatsSince(now + 1)
+      expect(empty.classify).toEqual({ count: 0, success: 0, fail: 0, totalMs: 0, avgMs: null })
+      expect(empty.summarize).toEqual({ count: 0, success: 0, fail: 0, totalMs: 0, avgMs: null })
+      expect(store.aiStatsSince(0).classify.count).toBe(1)
     })
   })
 })

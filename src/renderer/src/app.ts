@@ -8,12 +8,14 @@ import type {
   SearchOutcome,
   SearchReason
 } from '../../shared/types'
+import type { Project } from '../../shared/ipc'
 import {
   AUTO_EXTRA_OPTIONS,
   BUILTIN_REDACT_TERMS,
   DEFAULT_SETTINGS,
   RETENTION_OPTIONS,
-  type ProjectRule,
+  SAMPLE_INTERVAL_OPTIONS,
+  SUMMARY_WINDOW_OPTIONS,
   type Settings
 } from '../../shared/settings'
 import { createSource, type DayfilmSource } from './data'
@@ -80,6 +82,7 @@ import {
 } from './paint-still'
 import { shotOrdinals } from './lib/still-frame'
 import { hashString } from './lib/hash'
+import { aiProjectIds, settleProjectFilter } from './lib/project-filter'
 import { pickNarration, type Narration } from './lib/narration'
 import { TITLE_CARD_MS, shouldPlayTitleCard } from './lib/title-card'
 import { projectionFrameParams } from './lib/projection-frame'
@@ -134,6 +137,10 @@ interface State {
   settings: Settings
   /** 设置是否已从主进程读回；未读回时面板显示加载*/
   settingsReady: boolean
+  /** 项目列表（从 SqliteStore 加载） */
+  projects: Project[]
+  /** 选中的项目筛选（null 表示显示所有） */
+  selectedProjectId: number | null
   panelOpen: boolean
   /** 用户主动选了历史日期；true 时跨零点不把视图拉回今天 */
   browsingHistory: boolean
@@ -222,6 +229,8 @@ interface Ui {
   withinAppCutCount: HTMLElement
   listCount: HTMLElement
   listHeading: HTMLElement
+  projectFilterRow: HTMLElement
+  projectFilter: HTMLSelectElement
   statsHeading: HTMLElement
   listScroll: HTMLElement
   spacer: HTMLElement
@@ -251,6 +260,7 @@ interface Ui {
   settingsPane: HTMLElement
   navCountProjects: HTMLElement
   retention: HTMLElement
+  interval: HTMLElement
   termChips: HTMLElement
   termForm: HTMLFormElement
   termInput: HTMLInputElement
@@ -281,10 +291,8 @@ interface Ui {
   calendarGrid: HTMLElement
   calendarProgress: HTMLElement
   calendarLegend: HTMLElement
-  projectCards: HTMLElement
-  projectForm: HTMLFormElement
-  projectName: HTMLInputElement
-  projectTerms: HTMLInputElement
+  projectList: HTMLElement
+  addProject: HTMLButtonElement
   projection: HTMLElement
   projectionStage: HTMLElement
   projectionFrame: HTMLCanvasElement
@@ -340,6 +348,22 @@ interface Ui {
   aiProbe: HTMLButtonElement
   aiKeyClear: HTMLButtonElement
   aiStatus: HTMLElement
+  localAiEnabled: HTMLInputElement
+  localAiClassifyUrl: HTMLInputElement
+  localAiClassifyModel: HTMLInputElement
+  localAiClassifyTimeout: HTMLInputElement
+  localAiMinConfidence: HTMLInputElement
+  localAiSummaryUrl: HTMLInputElement
+  localAiSummaryModel: HTMLInputElement
+  localAiSummaryTimeout: HTMLInputElement
+  localAiSave: HTMLButtonElement
+  localAiProbeClassify: HTMLButtonElement
+  localAiProbeSummary: HTMLButtonElement
+  localAiStatus: HTMLElement
+  localAiWindow: HTMLElement
+  localAiStats: HTMLElement
+  shotStats: HTMLElement
+  clearShots: HTMLButtonElement
 }
 
 let state!: State
@@ -364,7 +388,9 @@ let compareResult: CompareResult | null = null
 let compareRenderToken = 0
 let dateSelect: SelectHandle | null = null
 let retentionSelect: SelectHandle | null = null
+let intervalSelect: SelectHandle | null = null
 let autoExtraSelect: SelectHandle | null = null
+let summaryWindowSelect: SelectHandle | null = null
 let windowMaximized = false
 
 /** 主进程并行改无边框窗口；未就绪时全部可选调用。 */
@@ -473,6 +499,8 @@ function collect(root: HTMLElement): Ui {
     withinAppCutCount: pick<HTMLElement>('withinAppCutCount'),
     listCount: pick<HTMLElement>('listCount'),
     listHeading: pick<HTMLElement>('listHeading'),
+    projectFilterRow: pick<HTMLElement>('projectFilterRow'),
+    projectFilter: pick<HTMLSelectElement>('projectFilter'),
     statsHeading: pick<HTMLElement>('statsHeading'),
     listScroll: pick<HTMLElement>('listScroll'),
     spacer: pick<HTMLElement>('listSpacer'),
@@ -502,6 +530,7 @@ function collect(root: HTMLElement): Ui {
     settingsPane: pick<HTMLElement>('settingsPane'),
     navCountProjects: pick<HTMLElement>('navCountProjects'),
     retention: pick<HTMLElement>('settingRetention'),
+    interval: pick<HTMLElement>('settingInterval'),
     termChips: pick<HTMLElement>('termChips'),
     termForm: pick<HTMLFormElement>('termForm'),
     termInput: pick<HTMLInputElement>('termInput'),
@@ -532,10 +561,8 @@ function collect(root: HTMLElement): Ui {
     calendarGrid: pick<HTMLElement>('calendarGrid'),
     calendarProgress: pick<HTMLElement>('calendarProgress'),
     calendarLegend: pick<HTMLElement>('calendarLegend'),
-    projectCards: pick<HTMLElement>('projectCards'),
-    projectForm: pick<HTMLFormElement>('projectForm'),
-    projectName: pick<HTMLInputElement>('projectName'),
-    projectTerms: pick<HTMLInputElement>('projectTerms'),
+    projectList: pick<HTMLElement>('projectList'),
+    addProject: pick<HTMLButtonElement>('addProject'),
     projection: pick<HTMLElement>('projection'),
     projectionStage: pick<HTMLElement>('projectionStage'),
     projectionFrame: pick<HTMLCanvasElement>('projectionFrame'),
@@ -590,7 +617,23 @@ function collect(root: HTMLElement): Ui {
     aiSave: pick<HTMLButtonElement>('aiSave'),
     aiProbe: pick<HTMLButtonElement>('aiProbe'),
     aiKeyClear: pick<HTMLButtonElement>('aiKeyClear'),
-    aiStatus: pick<HTMLElement>('aiStatus')
+    aiStatus: pick<HTMLElement>('aiStatus'),
+    localAiEnabled: pick<HTMLInputElement>('localAiEnabled'),
+    localAiClassifyUrl: pick<HTMLInputElement>('localAiClassifyUrl'),
+    localAiClassifyModel: pick<HTMLInputElement>('localAiClassifyModel'),
+    localAiClassifyTimeout: pick<HTMLInputElement>('localAiClassifyTimeout'),
+    localAiMinConfidence: pick<HTMLInputElement>('localAiMinConfidence'),
+    localAiSummaryUrl: pick<HTMLInputElement>('localAiSummaryUrl'),
+    localAiSummaryModel: pick<HTMLInputElement>('localAiSummaryModel'),
+    localAiSummaryTimeout: pick<HTMLInputElement>('localAiSummaryTimeout'),
+    localAiSave: pick<HTMLButtonElement>('localAiSave'),
+    localAiProbeClassify: pick<HTMLButtonElement>('localAiProbeClassify'),
+    localAiProbeSummary: pick<HTMLButtonElement>('localAiProbeSummary'),
+    localAiStatus: pick<HTMLElement>('localAiStatus'),
+    localAiWindow: pick<HTMLElement>('localAiWindow'),
+    localAiStats: pick<HTMLElement>('localAiStats'),
+    shotStats: pick<HTMLElement>('shotStats'),
+    clearShots: pick<HTMLButtonElement>('clearShots')
   }
 }
 
@@ -914,8 +957,24 @@ function buildRow(
   const stamp = withDate ? `${isoDate(scene.start).slice(5)} ` : ''
   const title = scene.kind === 'intermission' ? '离开键盘' : scene.title || '—'
   const titleCell = node('span', 'shot__title')
-  const project = scene.kind === 'shot' ? matchProject(scene, state.settings.projects) : null
+  // 规则 chip 只在不带 AI 项目时显示：有 projectId 时“项目”列就是唯一口径，不重复展示
+  const project =
+    scene.projectId == null && scene.kind === 'shot' ? matchProject(scene, state.settings.projects) : null
   if (project) titleCell.append(node('span', 'shot__project', project))
+  // AI 分类的项目：独立“项目”列，颜色点取项目色
+  const projectCell = node('span', 'shot__project-cell')
+  if (scene.projectId != null && state.projects) {
+    const aiProject = state.projects.find((p) => p.id === scene.projectId)
+    if (aiProject) {
+      const dot = node('span', 'shot__project-dot')
+      dot.style.background = aiProject.color
+      projectCell.append(dot, node('span', 'shot__project-name', aiProject.name))
+    }
+  }
+  // AI 生成的摘要
+  if (scene.summary) {
+    titleCell.append(node('span', 'shot__summary', scene.summary))
+  }
   titleCell.append(node('span', 'shot__title-text', title))
   const extra = scene.mark === 'extra'
   if (extra) {
@@ -928,6 +987,7 @@ function buildRow(
   button.append(
     node('span', 'shot__clock', `${stamp}${fmtClock(scene.start)}`),
     titleCell,
+    projectCell,
     node('span', 'shot__exe', scene.kind === 'intermission' ? '中场休息' : scene.exe),
     node('span', 'shot__dur', fmtDuration(scene.seconds))
   )
@@ -973,13 +1033,17 @@ async function markScene(scene: Scene, mark: SceneMark): Promise<void> {
 
 /** 列表当前展示的数据：检索结果或当天胶片*/
 function visibleScenes(): readonly Scene[] {
-  return state.search === null ? state.day.scenes : state.search.hits.map((hit) => hit.scene)
+  const scenes = state.search === null ? state.day.scenes : state.search.hits.map((hit) => hit.scene)
+  if (state.selectedProjectId === null) return scenes
+  return scenes.filter(scene => scene.projectId === state.selectedProjectId)
 }
 
 /** 命中理由一行：`命中 edl · 日期 11-19`；只有其中一项时只写那一项。 */
 
 function renderList(): void {
   const outcome = state.search
+  // 筛选下拉跟随可见镜头（检索命中或当天）重建，避免残留失效选中项
+  renderProjectFilter()
   ui.listHeading.textContent = outcome === null ? '最近镜头' : '搜索结果'
   const scenes = visibleScenes()
   const shots = scenes.filter((scene) => scene.kind === 'shot').length
@@ -1113,8 +1177,11 @@ function updateTransport(): void {
   }
 
   ui.metricShot.textContent = scene ? fmtDuration(scene.seconds) : '—'
+  // 项目口径：AI 项目优先，没有 projectId 才回落到规则匹配（同镜头列表）
+  const aiProject =
+    scene && scene.projectId != null ? state.projects?.find((item) => item.id === scene.projectId) : undefined
   const project =
-    scene && scene.kind === 'shot' ? matchProject(scene, state.settings.projects) : null
+    scene && scene.kind === 'shot' ? (aiProject?.name ?? matchProject(scene, state.settings.projects)) : null
   ui.metricProject.hidden = project === null
   ui.metricProject.textContent = project ?? ''
 
@@ -1766,7 +1833,9 @@ function renderSettingsStatic(): void {
 function renderSettings(): void {
   const settings = state.settings
   retentionSelect?.setValue(String(settings.retentionDays))
+  intervalSelect?.setValue(String(settings.sampleIntervalSec))
   autoExtraSelect?.setValue(String(settings.autoExtraUnderSec))
+  summaryWindowSelect?.setValue(String(settings.localAi.summarize.summaryWindowMin))
   const mode = settings.sound?.mode ?? 'projector'
   ui.soundModeProjector.classList.toggle('is-active', mode === 'projector')
   ui.soundModeProjector.setAttribute('aria-pressed', String(mode === 'projector'))
@@ -1790,11 +1859,12 @@ function renderSettings(): void {
   })
   if (chips.length === 0) chips.push(node('span', 'term term--empty', '还没有自定义关键词'))
   ui.termChips.replaceChildren(...chips)
-  renderProjectCards()
+  void loadProjects()
   renderAiSettings()
+  renderLocalAiSettings()
   renderSettingsSection()
   // 导航上只写数量：有几条项目，扫一眼就知道状态
-  ui.navCountProjects.textContent = settings.projects.length > 0 ? String(settings.projects.length) : ''
+  ui.navCountProjects.textContent = state.projects.length > 0 ? String(state.projects.length) : ''
 }
 
 /** 分区导航：抽屉只展示一个分区，结构本身说明有哪些设置。 */
@@ -2612,132 +2682,136 @@ async function applyHudVisible(visible: boolean): Promise<void> {
   }
 }
 
-/* 项目规则（设置面板） ----------------------------------------------- */
+/* 项目管理（SqliteStore） ----------------------------------------------- */
 
-function renderProjectCards(): void {
-  const rules = state.settings.projects
-  if (rules.length === 0) {
-    ui.projectCards.replaceChildren(node('p', 'note-line', '还没有项目'))
-    return
-  }
-  ui.projectCards.replaceChildren(
-    projectHeadRow(),
-    ...rules.map((rule) => {
-      if (state.editingProject === rule.name) return projectEditRow(rule)
-      const row = node('div', 'project')
-      row.append(node('strong', 'project__name', rule.name), node('span', 'project__terms', rule.terms.join('、')))
-      const actions = node('div', 'project__actions')
-      const edit = node('button', 'project__edit', '编辑')
-      edit.type = 'button'
-      edit.dataset.projectEdit = rule.name
-      const remove = node('button', 'project__remove', '删除')
-      remove.type = 'button'
-      remove.dataset.project = rule.name
-      remove.setAttribute('aria-label', `删除项目 ${rule.name}`)
-      actions.append(edit, remove)
-      row.append(actions)
-      return row
-    })
-  )
-}
-
-/** 表头：三列只写列名，不写解释 */
-function projectHeadRow(): HTMLElement {
-  const head = node('div', 'ptable__head')
-  head.append(node('span', '', '项目名'), node('span', '', '关键词'), node('span', 'ptable__act', '操作'))
-  return head
-}
-
-/** 行内编辑：同一个位置展开成两个输入，不弹窗、不换页面。 */
-function projectEditRow(rule: ProjectRule): HTMLElement {
-  const row = node('div', 'project project--editing')
-  const fields = node('div', 'project__edit-row')
-  const name = node('input')
-  name.type = 'text'
-  name.value = rule.name
-  name.maxLength = 32
-  name.autocomplete = 'off'
-  name.setAttribute('aria-label', '项目名')
-  const terms = node('input')
-  terms.type = 'text'
-  terms.value = rule.terms.join('、')
-  terms.maxLength = 200
-  terms.autocomplete = 'off'
-  terms.setAttribute('aria-label', '关键词，逗号分隔')
-  fields.append(name, terms)
-  const actions = node('div', 'project__edit-actions')
-  const save = node('button', 'btn btn--primary', '保存')
-  save.type = 'button'
-  save.dataset.projectSave = rule.name
-  const cancel = node('button', 'btn btn--quiet', '取消')
-  cancel.type = 'button'
-  cancel.dataset.projectCancel = rule.name
-  actions.append(save, cancel)
-  row.append(fields, actions)
-  return row
-}
-
-function splitTerms(input: string): string[] {
-  return input
-    .split(/[,，、]/)
-    .map((term) => term.trim())
-    .filter(Boolean)
-}
-
-async function addProject(): Promise<void> {
-  const name = ui.projectName.value.trim()
-  const terms = splitTerms(ui.projectTerms.value)
-  if (name.length === 0) {
-    setInputError(ui.projectName, '项目名不能为空')
-    setPanelStatus('项目名不能为空', 'error')
-    return
-  }
-  if (terms.length === 0) {
-    setInputError(ui.projectTerms, '至少填一个关键词')
-    setPanelStatus('至少填一个关键词', 'error')
-    return
-  }
-  if (state.settings.projects.some((rule) => rule.name === name)) {
-    setInputError(ui.projectName, '同名项目已存在')
-    setPanelStatus('已经有同名项目', 'error')
-    return
-  }
-  setInputError(ui.projectName, null)
-  setInputError(ui.projectTerms, null)
-  const saved = await applySettings({ projects: [...state.settings.projects, { name, terms }] })
-  if (saved) {
-    ui.projectName.value = ''
-    ui.projectTerms.value = ''
+async function loadProjects(): Promise<void> {
+  try {
+    state.projects = await state.source.listProjects()
+    renderProjectList()
+    listSignature = ''
+    windowSignature = ''
+    renderList()
+  } catch (err) {
+    setPanelStatus(`加载项目失败: ${err}`, 'error')
   }
 }
 
-function removeProject(name: string): void {
-  void applySettings({ projects: state.settings.projects.filter((rule) => rule.name !== name) })
+function renderProjectFilter(): void {
+  // 检索模式下基于命中结果，否则基于当天镜头
+  const projectIds = aiProjectIds(visibleScenes())
+  ui.projectFilterRow.hidden = projectIds.size === 0 || state.projects.length === 0
+  // 选中项目已不在可见镜头中：回落为“所有项目”，避免列表被滤空
+  state.selectedProjectId = settleProjectFilter(state.selectedProjectId, projectIds)
+  if (projectIds.size === 0) return
+
+  const select = ui.projectFilter
+  select.innerHTML = '<option value="">所有项目</option>'
+
+  // 只显示当前可见镜头里出现过的项目
+  for (const project of state.projects) {
+    if (!projectIds.has(project.id)) continue
+    const option = document.createElement('option')
+    option.value = String(project.id)
+    option.textContent = project.name
+    if (state.selectedProjectId === project.id) option.selected = true
+    select.appendChild(option)
+  }
 }
 
-/** 保存行内编辑：名字与关键词都非空，同名不同条视为冲突。 */
-async function saveProjectEdit(original: string): Promise<void> {
-  const row = ui.projectCards.querySelector<HTMLElement>('.project--editing')
-  const inputs = row === null ? [] : [...row.querySelectorAll<HTMLInputElement>('input')]
-  const name = (inputs[0]?.value ?? '').trim().slice(0, 32)
-  const terms = splitTerms(inputs[1]?.value ?? '')
-  if (name.length === 0 || terms.length === 0) {
-    setPanelStatus('项目名与关键词都不能为空', 'error')
+function renderProjectList(): void {
+  const container = ui.projectList
+  container.innerHTML = ''
+  
+  if (state.projects.length === 0) {
+    container.appendChild(node('p', 'note-line', '还没有项目'))
     return
   }
-  const clash = state.settings.projects.some(
-    (rule) => rule.name !== original && rule.name.toLowerCase() === name.toLowerCase()
-  )
-  if (clash) {
-    setPanelStatus('已经有同名项目', 'error')
+  
+  for (const project of state.projects) {
+    const item = node('div', 'project-item')
+    
+    const info = node('div', 'project-info')
+    info.appendChild(node('strong', 'project-name', project.name))
+    if (project.description) {
+      info.appendChild(node('p', 'project-desc', project.description))
+    }
+    
+    const actions = node('div', 'project-actions')
+    const editBtn = node('button', 'btn btn--quiet', '编辑')
+    editBtn.type = 'button'
+    editBtn.onclick = () => void editProjectDialog(project)
+    
+    const deleteBtn = node('button', 'btn btn--danger', '删除')
+    deleteBtn.type = 'button'
+    deleteBtn.onclick = () => void confirmDeleteProject(project.id, project.name)
+    
+    actions.appendChild(editBtn)
+    actions.appendChild(deleteBtn)
+    
+    item.appendChild(info)
+    item.appendChild(actions)
+    container.appendChild(item)
+  }
+}
+
+async function addProjectDialog(): Promise<void> {
+  const name = prompt('项目名称（最多 32 字）')
+  if (!name || name.trim().length === 0) return
+  
+  if (name.length > 32) {
+    setPanelStatus('项目名最多 32 字', 'error')
     return
   }
-  const projects = state.settings.projects.map((rule) => (rule.name === original ? { name, terms } : rule))
-  const saved = await applySettings({ projects })
-  if (!saved) return
-  state.editingProject = null
-  renderProjectCards()
-  setPanelStatus('', 'idle')
+  
+  const description = prompt('项目描述（最多 200 字）') || ''
+  if (description.length > 200) {
+    setPanelStatus('描述最多 200 字', 'error')
+    return
+  }
+  
+  try {
+    await state.source.createProject(name.trim(), description.trim())
+    await loadProjects()
+    setPanelStatus('项目已添加', 'ok')
+  } catch (err) {
+    setPanelStatus(`添加失败: ${err}`, 'error')
+  }
+}
+
+async function editProjectDialog(project: Project): Promise<void> {
+  const name = prompt('项目名称（最多 32 字）', project.name)
+  if (!name || name.trim().length === 0) return
+  
+  if (name.length > 32) {
+    setPanelStatus('项目名最多 32 字', 'error')
+    return
+  }
+  
+  const description = prompt('项目描述（最多 200 字）', project.description) || ''
+  if (description.length > 200) {
+    setPanelStatus('描述最多 200 字', 'error')
+    return
+  }
+  
+  try {
+    await state.source.updateProject(project.id, name.trim(), description.trim())
+    await loadProjects()
+    setPanelStatus('项目已更新', 'ok')
+  } catch (err) {
+    setPanelStatus(`更新失败: ${err}`, 'error')
+  }
+}
+
+async function confirmDeleteProject(id: number, name: string): Promise<void> {
+  if (!confirm(`确定删除项目「${name}」？`)) return
+  
+  try {
+    await state.source.deleteProject(id)
+    await loadProjects()
+    setPanelStatus('项目已删除', 'ok')
+  } catch (err) {
+    setPanelStatus(`删除失败: ${err}`, 'error')
+  }
 }
 
 /* 故事线候选（v3） ---------------------------------------------------- */
@@ -2894,6 +2968,140 @@ async function probeAi(): Promise<void> {
     ui.aiStatus.textContent = `连接失败：${messageOf(error)}`
   } finally {
     ui.aiProbe.disabled = false
+  }
+}
+
+/* 本地项目 AI（v5） ------------------------------------------------------ */
+
+function renderLocalAiSettings(): void {
+  const local = state.settings.localAi
+  ui.localAiEnabled.checked = local.enabled
+  if (document.activeElement !== ui.localAiClassifyUrl) ui.localAiClassifyUrl.value = local.classify.baseUrl
+  if (document.activeElement !== ui.localAiClassifyModel) ui.localAiClassifyModel.value = local.classify.model
+  if (document.activeElement !== ui.localAiClassifyTimeout) {
+    ui.localAiClassifyTimeout.value = String(local.classify.timeoutMs)
+  }
+  if (document.activeElement !== ui.localAiMinConfidence) {
+    ui.localAiMinConfidence.value = String(local.classify.minConfidence)
+  }
+  if (document.activeElement !== ui.localAiSummaryUrl) ui.localAiSummaryUrl.value = local.summarize.baseUrl
+  if (document.activeElement !== ui.localAiSummaryModel) ui.localAiSummaryModel.value = local.summarize.model
+  if (document.activeElement !== ui.localAiSummaryTimeout) {
+    ui.localAiSummaryTimeout.value = String(local.summarize.timeoutMs)
+  }
+  const classifyConfigured = local.classify.baseUrl.trim().length > 0 && local.classify.model.trim().length > 0
+  const summaryConfigured = local.summarize.baseUrl.trim().length > 0 && local.summarize.model.trim().length > 0
+  ui.localAiProbeClassify.disabled = !classifyConfigured
+  ui.localAiProbeSummary.disabled = !summaryConfigured
+  if (!local.enabled) ui.localAiStatus.textContent = '已关闭：不会截图也不会调用模型。'
+  else if (!classifyConfigured) ui.localAiStatus.textContent = '填好分类模型的地址与模型名后才会工作。'
+  else if (!summaryConfigured) ui.localAiStatus.textContent = '填好摘要模型的地址与模型名后才会工作。'
+  else ui.localAiStatus.textContent = ''
+}
+
+async function saveLocalAi(): Promise<void> {
+  const local = state.settings.localAi
+  const classifyTimeout = Math.round(Number(ui.localAiClassifyTimeout.value) || local.classify.timeoutMs)
+  const summaryTimeout = Math.round(Number(ui.localAiSummaryTimeout.value) || local.summarize.timeoutMs)
+  const minConfidence = Number(ui.localAiMinConfidence.value)
+  const next = {
+    enabled: ui.localAiEnabled.checked,
+    classify: {
+      ...local.classify,
+      baseUrl: ui.localAiClassifyUrl.value.trim(),
+      model: ui.localAiClassifyModel.value.trim(),
+      timeoutMs: classifyTimeout,
+      minConfidence: Number.isFinite(minConfidence) ? Math.min(1, Math.max(0, minConfidence)) : local.classify.minConfidence
+    },
+    summarize: {
+      ...local.summarize,
+      baseUrl: ui.localAiSummaryUrl.value.trim(),
+      model: ui.localAiSummaryModel.value.trim(),
+      timeoutMs: summaryTimeout
+    }
+  }
+  const saved = await applySettings({ localAi: next })
+  if (saved) renderLocalAiSettings()
+}
+
+async function probeClassifyConnection(): Promise<void> {
+  ui.localAiProbeClassify.disabled = true
+  ui.localAiStatus.textContent = '正在测试分类接口…'
+  try {
+    const result = await state.source.localAiProbe({
+      baseUrl: ui.localAiClassifyUrl.value.trim(),
+      model: ui.localAiClassifyModel.value.trim(),
+      timeoutMs: Number(ui.localAiClassifyTimeout.value) || state.settings.localAi.classify.timeoutMs
+    })
+    ui.localAiStatus.textContent = result.ok ? result.detail : `连接失败：${result.detail}`
+  } catch (error) {
+    ui.localAiStatus.textContent = `连接失败：${messageOf(error)}`
+  } finally {
+    ui.localAiProbeClassify.disabled = false
+  }
+}
+
+async function probeSummaryConnection(): Promise<void> {
+  ui.localAiProbeSummary.disabled = true
+  ui.localAiStatus.textContent = '正在测试摘要接口…'
+  try {
+    const result = await state.source.summaryAiProbe({
+      baseUrl: ui.localAiSummaryUrl.value.trim(),
+      model: ui.localAiSummaryModel.value.trim(),
+      timeoutMs: Number(ui.localAiSummaryTimeout.value) || state.settings.localAi.summarize.timeoutMs
+    })
+    ui.localAiStatus.textContent = result.ok ? result.detail : `连接失败：${result.detail}`
+  } catch (error) {
+    ui.localAiStatus.textContent = `连接失败：${messageOf(error)}`
+  } finally {
+    ui.localAiProbeSummary.disabled = false
+  }
+}
+
+/** 设置页的「今日 AI 统计」：分类/摘要的次数、成功失败与均耗时。 */
+async function renderAiStats(): Promise<void> {
+  try {
+    const stats = await state.source.aiStats()
+    const line = (label: string, op: { count: number; success: number; fail: number; avgMs: number | null }): string =>
+      op.count === 0
+        ? `${label} 0 次`
+        : `${label} ${op.count} 次（成功 ${op.success} · 失败 ${op.fail}${op.avgMs !== null ? ` · 均耗时 ${op.avgMs} ms` : ''}）`
+    ui.localAiStats.textContent = `今日 AI 统计：${line('分类', stats.classify)} · ${line('摘要', stats.summarize)}`
+  } catch {
+    ui.localAiStats.textContent = '今日 AI 统计：读取失败'
+  }
+}
+
+/* 截图存储（v5） ------------------------------------------------------ */
+
+async function renderShotStats(): Promise<void> {
+  try {
+    const stats = await state.source.screenshotStats()
+    ui.shotStats.textContent =
+      stats.files === 0 ? '还没有截图' : `${stats.files} 张，共 ${fmtBytes(stats.bytes)}`
+  } catch {
+    ui.shotStats.textContent = '读取截图占用失败'
+  }
+}
+
+function fmtBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+async function clearShots(): Promise<void> {
+  const stats = await state.source.screenshotStats()
+  if (stats.files === 0) {
+    ui.shotStats.textContent = '还没有截图'
+    return
+  }
+  if (!window.confirm(`删除全部 ${stats.files} 张截图（${fmtBytes(stats.bytes)}）？此操作不可撤销。`)) return
+  try {
+    await state.source.clearScreenshots()
+    await renderShotStats()
+    setPanelStatus('截图已清空', 'ok')
+  } catch (error) {
+    setPanelStatus(`清空截图失败：${messageOf(error)}`, 'error')
   }
 }
 
@@ -3210,6 +3418,13 @@ function applyWindowMaximized(maximized: boolean): void {
 
 function bindEvents(): void {
   ui.search.addEventListener('input', scheduleSearch)
+  ui.projectFilter.addEventListener('change', () => {
+    const value = ui.projectFilter.value
+    state.selectedProjectId = value === '' ? null : Number(value)
+    listSignature = ''
+    windowSignature = ''
+    renderList()
+  })
   // 上一集：整行可点（键盘同样可用），切到那天并选中那个镜头
   ui.episode.addEventListener('click', () => {
     if (episodeRef !== null) void gotoEpisode(episodeRef)
@@ -3297,7 +3512,7 @@ function bindEvents(): void {
     event.preventDefault()
     void addTerm()
   })
-  for (const input of [ui.termInput, ui.projectName, ui.projectTerms]) {
+  for (const input of [ui.termInput]) {
     input.addEventListener('input', () => setInputError(input, null))
   }
   ui.termChips.addEventListener('click', (event) => {
@@ -3428,33 +3643,8 @@ function bindEvents(): void {
     void selectDay(date)
   })
   ui.note.addEventListener('input', onNoteInput)
-  ui.projectForm.addEventListener('submit', (event) => {
-    event.preventDefault()
-    void addProject()
-  })
-  ui.projectCards.addEventListener('click', (event) => {
-    const target = event.target
-    if (!(target instanceof HTMLElement)) return
-    const edit = target.closest<HTMLElement>('[data-project-edit]')
-    if (edit?.dataset.projectEdit !== undefined) {
-      state.editingProject = edit.dataset.projectEdit
-      renderProjectCards()
-      return
-    }
-    const cancel = target.closest<HTMLElement>('[data-project-cancel]')
-    if (cancel !== null) {
-      state.editingProject = null
-      renderProjectCards()
-      return
-    }
-    const save = target.closest<HTMLElement>('[data-project-save]')
-    if (save?.dataset.projectSave !== undefined) {
-      void saveProjectEdit(save.dataset.projectSave)
-      return
-    }
-    const remove = target.closest<HTMLElement>('[data-project]')
-    const name = remove?.dataset.project
-    if (name) removeProject(name)
+  ui.addProject.addEventListener('click', () => {
+    void addProjectDialog()
   })
   ui.findCandidates.addEventListener('click', () => {
     void loadCandidates(false)
@@ -3476,6 +3666,21 @@ function bindEvents(): void {
   ui.aiSave.addEventListener('click', () => {
     void saveAi()
   })
+  ui.localAiEnabled.addEventListener('change', () => {
+    void saveLocalAi()
+  })
+  ui.localAiSave.addEventListener('click', () => {
+    void saveLocalAi()
+  })
+  ui.localAiProbeClassify.addEventListener('click', () => {
+    void probeClassifyConnection()
+  })
+  ui.localAiProbeSummary.addEventListener('click', () => {
+    void probeSummaryConnection()
+  })
+  ui.clearShots.addEventListener('click', () => {
+    void clearShots()
+  })
   ui.aiProbe.addEventListener('click', () => {
     void probeAi()
   })
@@ -3490,6 +3695,7 @@ function bindEvents(): void {
     if (!section) return
     state.settingsSection = section
     renderSettingsSection()
+    if (section === 'projects') void renderAiStats()
   })
   ui.modeDay.addEventListener('click', () => setMode('day'))
   ui.modeWeek.addEventListener('click', () => setMode('week'))
@@ -3572,6 +3778,8 @@ export async function boot(): Promise<void> {
     playhead: 0,
     settings: { ...DEFAULT_SETTINGS, redactTerms: [], projects: [] },
     settingsReady: false,
+    projects: [],
+    selectedProjectId: null,
     panelOpen: false,
     browsingHistory: false,
     datesRefreshedFor: null,
@@ -3620,6 +3828,15 @@ export async function boot(): Promise<void> {
     }
   })
   ui.retention.replaceChildren(retentionSelect.element)
+  intervalSelect = createSelect({
+    label: '采样周期',
+    options: SAMPLE_INTERVAL_OPTIONS.map((option) => ({ value: String(option.value), label: option.label })),
+    value: String(state.settings.sampleIntervalSec),
+    onChange: (value) => {
+      void applySettings({ sampleIntervalSec: Number(value) })
+    }
+  })
+  ui.interval.replaceChildren(intervalSelect.element)
   autoExtraSelect = createSelect({
     label: '自动花絮',
     options: AUTO_EXTRA_OPTIONS.map((option) => ({ value: String(option.value), label: option.label })),
@@ -3629,6 +3846,16 @@ export async function boot(): Promise<void> {
     }
   })
   ui.autoExtra.replaceChildren(autoExtraSelect.element)
+  summaryWindowSelect = createSelect({
+    label: '摘要回看窗口',
+    options: SUMMARY_WINDOW_OPTIONS.map((option) => ({ value: String(option.value), label: option.label })),
+    value: String(state.settings.localAi.summarize.summaryWindowMin),
+    onChange: (value) => {
+      const local = state.settings.localAi
+      void applySettings({ localAi: { ...local, summarize: { ...local.summarize, summaryWindowMin: Number(value) } } })
+    }
+  })
+  ui.localAiWindow.replaceChildren(summaryWindowSelect.element)
   // 最大化状态由主进程推送；桥接缺席时忽略
   windowBridge?.onMaximizeChange?.((maximized) => applyWindowMaximized(maximized))
   renderDates()
@@ -3636,6 +3863,8 @@ export async function boot(): Promise<void> {
   renderSettings()
   renderCandidates()
   renderLive()
+  void renderShotStats()
+  void renderAiStats()
   setSpeed(state.speed)
   setPlayButton(false)
   measure()

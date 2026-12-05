@@ -39,7 +39,9 @@ const EMPTY_LIVE: LiveState = {
   paused: false,
   now: 0,
   scene: null,
-  day: EMPTY_DAY
+  day: EMPTY_DAY,
+  currentProject: null,
+  currentSummary: null
 }
 
 const EMPTY_SEARCH: SearchOutcome = { hits: [], coverage: 'full', retainedFrom: null }
@@ -73,7 +75,19 @@ function fakeDeps(): IpcDeps & { calls: Array<[string, unknown[]]> } {
     aiStories: track('aiStories', Promise.resolve({ candidates: [], failure: null })),
     aiProbe: track('aiProbe', Promise.resolve({ ok: false, detail: '未配置' })),
     setHud: track('setHud', { visible: true }),
-    quit: track('quit', undefined)
+    quit: track('quit', undefined),
+    listProjects: track('listProjects', []),
+    createProject: track('createProject', 1),
+    updateProject: track('updateProject', undefined),
+    deleteProject: track('deleteProject', undefined),
+    localAiProbe: track('localAiProbe', Promise.resolve({ ok: false, detail: '未配置' })),
+    summaryAiProbe: track('summaryAiProbe', Promise.resolve({ ok: false, detail: '未配置' })),
+    screenshotStats: track('screenshotStats', { files: 0, bytes: 0 }),
+    clearScreenshots: track('clearScreenshots', { removed: 0, bytes: 0 }),
+    aiStats: track('aiStats', {
+      classify: { count: 0, success: 0, fail: 0, totalMs: 0, avgMs: null },
+      summarize: { count: 0, success: 0, fail: 0, totalMs: 0, avgMs: null }
+    })
   }
 }
 

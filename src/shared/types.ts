@@ -9,6 +9,12 @@ export interface Sample {
   title: string
   /** 距最后一次用户输入的空闲毫秒数 */
   idleMs: number
+  /** AI 分类的项目 ID（可选） */
+  projectId?: number | null
+  /** AI 分类置信度（可选） */
+  confidence?: number | null
+  /** AI 生成的摘要（可选） */
+  summary?: string | null
 }
 
 export type SceneKind = 'shot' | 'intermission'
@@ -32,6 +38,10 @@ export interface Scene {
   mark?: SceneMark
   /** 标记来源：手动点选，或按"自动把短片算花絮"的规则 */
   markSource?: 'manual' | 'auto'
+  /** AI 分类的项目 ID（可选，来自 SqliteStore） */
+  projectId?: number | null
+  /** AI 生成的摘要（可选） */
+  summary?: string | null
 }
 
 export interface TopApp {
@@ -84,10 +94,25 @@ export interface LiveState {
   /** 正在拍摄的镜头，空闲时为 null */
   scene: Scene | null
   day: DayRollup
+  /** 当前项目（最新采样的项目） */
+  currentProject: { id: number; name: string } | null
+  /** 当前项目最近一条 AI 摘要（没有则 null） */
+  currentSummary: string | null
 }
 
 export interface ScreenplayExport {
   path: string
+}
+
+/** AI 调用统计的单类操作聚合（设置页「今日统计」）。 */
+export interface AiOpStats {
+  count: number
+  success: number
+  fail: number
+  /** 成功请求的总耗时（毫秒） */
+  totalMs: number
+  /** 成功请求的均耗时；没有成功请求时为 null */
+  avgMs: number | null
 }
 
 /** 一条命中的理由：真正命中的词（小写）与真正起作用的日期。 */

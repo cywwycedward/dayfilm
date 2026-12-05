@@ -247,3 +247,23 @@ body {
   }
 }
 
+
+.hud__project {
+  font-size: 11px;
+  color: var(--paper-dim);
+  margin-top: 4px;
+  min-height: 14px;
+}
+
+/* 摘要最多两行，超出截断；没有摘要时不占位 */
+.hud__summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--paper-dim);
+  min-height: 15px;
+}

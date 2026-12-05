@@ -31,6 +31,36 @@ export interface AiSettings {
   apiKey: string
 }
 
+/** 单个模型的本地配置：分类与摘要各一份，两套接口互不影响。 */
+export interface LocalAiModelSettings {
+  /** 只接受 loopback（localhost / 127.0.0.1 / [::1]）的 http(s) 地址；空串表示未配置 */
+  baseUrl: string
+  /** Ollama 模型名；空串表示未配置 */
+  model: string
+  /** 单次请求超时（毫秒），夹到 5s–120s */
+  timeoutMs: number
+}
+
+/**
+ * 本地项目 AI（v5.1 双模型）：分类（Decision/System One）与摘要（Vision Chat）
+ * 是两个模型、两套接口，分别配置。旧扁平字段（baseUrl/model/timeoutMs 与
+ * classifyModel/summaryModel/keepAliveSec）在 normalizeLocalAi 里迁移，不丢失。
+ */
+export interface LocalAiSettings {
+  /** 启用后采集协调器才会接线并发出请求；模型不可用时显示降级，不隐藏开关 */
+  enabled: boolean
+  /** 分类：Decision / System One 接口（POST /v1/systemone） */
+  classify: LocalAiModelSettings & {
+    /** 分类置信度低于此值时不落 project_id（0..1） */
+    minConfidence: number
+  }
+  /** 摘要：Vision Chat 接口（优先 /v1/chat/completions，空响应回退原生 /api/chat） */
+  summarize: LocalAiModelSettings & {
+    /** 摘要回看窗口（分钟）：10 / 15 / 20 */
+    summaryWindowMin: number
+  }
+}
+
 /** 放映音效：模式与音量。 */
 export interface SoundSettings {
   /** projector = 放映机底噪 + 剪辑咔哒；cuts = 只有剪辑咔哒 */
@@ -56,8 +86,12 @@ export interface Settings {
   autoExtraUnderSec: number
   /** 放映音效 */
   sound: SoundSettings
-  /** 模型通道 */
+  /** 模型通道（故事线候选，v3） */
   ai: AiSettings
+  /** 本地项目 AI（Ollama 分类与摘要，v5） */
+  localAi: LocalAiSettings
+  /** 采样与截图周期（秒）：2 / 5 / 10 */
+  sampleIntervalSec: number
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -69,7 +103,23 @@ export const DEFAULT_SETTINGS: Settings = {
   hud: { visible: true, x: null, y: null },
   autoExtraUnderSec: 0,
   sound: { mode: 'projector', volume: 0.35 },
-  ai: { enabled: false, baseUrl: '', model: '', apiKey: '' }
+  ai: { enabled: false, baseUrl: '', model: '', apiKey: '' },
+  localAi: {
+    enabled: true,
+    classify: {
+      baseUrl: 'http://127.0.0.1:11434',
+      model: 'd1-omni:600m',
+      timeoutMs: 60_000,
+      minConfidence: 0.5
+    },
+    summarize: {
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      model: 'qwen3-vl:2b',
+      timeoutMs: 120_000,
+      summaryWindowMin: 15
+    }
+  },
+  sampleIntervalSec: 5
 }
 
 export const AUTO_EXTRA_OPTIONS: readonly { value: number; label: string }[] = [
@@ -77,6 +127,20 @@ export const AUTO_EXTRA_OPTIONS: readonly { value: number; label: string }[] = [
   { value: 3, label: '3 秒以下' },
   { value: 10, label: '10 秒以下' },
   { value: 30, label: '30 秒以下' }
+] as const
+
+/** 采样与截图周期：更短 = 素材更密、截图更多（每周期一张）。 */
+export const SAMPLE_INTERVAL_OPTIONS: readonly { value: number; label: string }[] = [
+  { value: 2, label: '2 秒' },
+  { value: 5, label: '5 秒' },
+  { value: 10, label: '10 秒' }
+] as const
+
+/** 摘要回看窗口：项目切换时为旧项目取最近这么久的截图与标题。 */
+export const SUMMARY_WINDOW_OPTIONS: readonly { value: number; label: string }[] = [
+  { value: 10, label: '10 分钟' },
+  { value: 15, label: '15 分钟' },
+  { value: 20, label: '20 分钟' }
 ] as const
 
 export const RETENTION_OPTIONS: readonly { value: number; label: string }[] = [

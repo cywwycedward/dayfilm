@@ -1,6 +1,14 @@
 import type { Settings } from './settings'
 import type { StorySuggestions } from './stories'
-import type { DayRollup, EpisodeRef, LiveState, SceneMark, ScreenplayExport, SearchOutcome } from './types'
+import type { AiOpStats, DayRollup, EpisodeRef, LiveState, SceneMark, ScreenplayExport, SearchOutcome } from './types'
+
+/** Project (from SQLite, different from ProjectRule in settings) */
+export interface Project {
+  id: number
+  name: string
+  description: string
+  color: string
+}
 
 /** IPC 通道名。主进程与 preload 共用，避免字符串漂移。 */
 export const IPC = {
@@ -23,7 +31,18 @@ export const IPC = {
   aiProbe: 'dayfilm:ai-probe',
   setHud: 'dayfilm:set-hud',
   quit: 'dayfilm:quit',
-  tick: 'dayfilm:tick'
+  tick: 'dayfilm:tick',
+  // Project management
+  listProjects: 'dayfilm:list-projects',
+  createProject: 'dayfilm:create-project',
+  updateProject: 'dayfilm:update-project',
+  deleteProject: 'dayfilm:delete-project',
+  // 本地项目 AI 与截图（v5）
+  localAiProbe: 'dayfilm:local-ai-probe',
+  summaryAiProbe: 'dayfilm:summary-ai-probe',
+  screenshotStats: 'dayfilm:screenshot-stats',
+  clearScreenshots: 'dayfilm:clear-screenshots',
+  aiStats: 'dayfilm:ai-stats'
 } as const
 
 /** preload 通过 contextBridge 暴露到 window.dayfilm 的接口。 */
@@ -62,6 +81,24 @@ export interface DayfilmApi {
   quit(): Promise<void>
   /** 订阅主进程每 2 秒推送的实时状态，返回取消订阅函数。 */
   onTick(cb: (state: LiveState) => void): () => void
+  /** 列出所有项目。 */
+  listProjects(): Promise<Project[]>
+  /** 创建项目，返回新项目的 ID。 */
+  createProject(name: string, description: string): Promise<number>
+  /** 更新项目。 */
+  updateProject(id: number, name: string, description: string): Promise<void>
+  /** 删除项目。 */
+  deleteProject(id: number): Promise<void>
+  /** 分类模型的“测试连接”：最小 /v1/systemone 请求并检查 answers（不写设置）。 */
+  localAiProbe(config: { baseUrl: string; model: string; timeoutMs: number }): Promise<{ ok: boolean; detail: string }>
+  /** 摘要模型的“测试连接”：最小 chat 请求并检查返回文本（thinking 模型自动回退原生接口）。 */
+  summaryAiProbe(config: { baseUrl: string; model: string; timeoutMs: number }): Promise<{ ok: boolean; detail: string }>
+  /** 截图目录占用：文件数与总字节数。 */
+  screenshotStats(): Promise<{ files: number; bytes: number }>
+  /** 删除全部截图（文件与数据库记录），返回删除的文件数与字节数。 */
+  clearScreenshots(): Promise<{ removed: number; bytes: number }>
+  /** 今日 AI 调用统计（分类与摘要的成功/失败/耗时）。 */
+  aiStats(): Promise<{ classify: AiOpStats; summarize: AiOpStats }>
 }
 
 /** 主进程推给界面的放映切换事件（全局快捷键 Ctrl+Alt+P）。 */

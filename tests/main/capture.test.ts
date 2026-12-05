@@ -103,6 +103,7 @@ describe('createCapture 监督', () => {
     const samples: Sample[] = []
     const capture = createCapture({
       script: 'C:\\app\\resources\\capture.ps1',
+      intervalMs: 5_000,
       onSample: (sample) => samples.push(sample),
       onStatus: (status) => statuses.push(status),
       spawnChild: (command, args) => {
@@ -128,7 +129,7 @@ describe('createCapture 监督', () => {
     return { capture, spawned, spawnedArgs, killed, timers, statuses, samples }
   }
 
-  it('拉起脚本时把自己的 pid 作为 -ParentPid 传入', () => {
+  it('拉起脚本时把自己的 pid 与采样周期作为 -ParentPid / -IntervalMs 传入', () => {
     const { capture, spawnedArgs } = harness()
     capture.start()
     expect(spawnedArgs[0].command).toBe('powershell.exe')
@@ -139,7 +140,9 @@ describe('createCapture 监督', () => {
       '-File',
       'C:\\app\\resources\\capture.ps1',
       '-ParentPid',
-      String(process.pid)
+      String(process.pid),
+      '-IntervalMs',
+      '5000'
     ])
   })
 

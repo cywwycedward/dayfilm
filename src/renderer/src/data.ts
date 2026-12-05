@@ -2,11 +2,11 @@
  * 数据入口。唯一一条规则：window.dayfilm 不存在时用本地 mock，
  * 这样界面可以脱离主进程独立开发和演示。
  */
-import type { DayfilmApi } from '../../shared/ipc'
+import type { DayfilmApi, Project } from '../../shared/ipc'
 import { matchProject } from '../../shared/projects'
 import { DEFAULT_SETTINGS, type Settings } from '../../shared/settings'
 import { storyCandidates, type StorySuggestions } from '../../shared/stories'
-import type { DayRollup, EpisodeRef, LiveState, SceneMark, SearchHit, SearchOutcome } from '../../shared/types'
+import type { DayRollup, EpisodeRef, LiveState, SceneMark, SearchHit, SearchOutcome, AiOpStats } from '../../shared/types'
 import { buildMockDay, buildMockLive, mockDates } from './mock'
 import { fmtClock, fmtDuration, isoDate, startOfDay } from './lib/time'
 import { formatEdl } from './lib/edl'
@@ -47,6 +47,24 @@ export interface DayfilmSource {
   /** 真正退出应用。 */
   quit(): Promise<void>
   onTick(cb: (state: LiveState) => void): () => void
+  /** 列出所有项目。 */
+  listProjects(): Promise<Project[]>
+  /** 创建项目。 */
+  createProject(name: string, description: string): Promise<number>
+  /** 更新项目。 */
+  updateProject(id: number, name: string, description: string): Promise<void>
+  /** 删除项目。 */
+  deleteProject(id: number): Promise<void>
+  /** 分类模型的“测试连接”。 */
+  localAiProbe(config: { baseUrl: string; model: string; timeoutMs: number }): Promise<{ ok: boolean; detail: string }>
+  /** 摘要模型的“测试连接”。 */
+  summaryAiProbe(config: { baseUrl: string; model: string; timeoutMs: number }): Promise<{ ok: boolean; detail: string }>
+  /** 截图目录占用。 */
+  screenshotStats(): Promise<{ files: number; bytes: number }>
+  /** 删除全部截图。 */
+  clearScreenshots(): Promise<{ removed: number; bytes: number }>
+  /** 今日 AI 调用统计。 */
+  aiStats(): Promise<{ classify: AiOpStats; summarize: AiOpStats }>
 }
 
 /**
@@ -82,7 +100,16 @@ function liveSource(api: DayfilmApi): DayfilmSource {
     aiStories: () => exposed.aiStories?.() ?? missing('aiStories'),
     aiProbe: () => exposed.aiProbe?.() ?? missing('aiProbe'),
     quit: () => exposed.quit?.() ?? missing('quit'),
-    onTick: (cb) => api.onTick(cb)
+    onTick: (cb) => api.onTick(cb),
+    listProjects: () => exposed.listProjects?.() ?? missing('listProjects'),
+    createProject: (name, description) => exposed.createProject?.(name, description) ?? missing('createProject'),
+    updateProject: (id, name, description) => exposed.updateProject?.(id, name, description) ?? missing('updateProject'),
+    deleteProject: (id) => exposed.deleteProject?.(id) ?? missing('deleteProject'),
+    localAiProbe: (config) => exposed.localAiProbe?.(config) ?? missing('localAiProbe'),
+    summaryAiProbe: (config) => exposed.summaryAiProbe?.(config) ?? missing('summaryAiProbe'),
+    screenshotStats: () => exposed.screenshotStats?.() ?? missing('screenshotStats'),
+    clearScreenshots: () => exposed.clearScreenshots?.() ?? missing('clearScreenshots'),
+    aiStats: () => exposed.aiStats?.() ?? missing('aiStats')
   }
 }
 
@@ -332,7 +359,25 @@ function mockSource(): DayfilmSource {
     onTick: (cb) => {
       const timer = window.setInterval(() => cb(liveNow()), 2000)
       return () => window.clearInterval(timer)
-    }
+    },
+    listProjects: async () => [],
+    createProject: async () => {
+      throw new Error('演示环境：不支持项目管理')
+    },
+    updateProject: async () => {
+      throw new Error('演示环境：不支持项目管理')
+    },
+    deleteProject: async () => {
+      throw new Error('演示环境：不支持项目管理')
+    },
+    localAiProbe: async () => ({ ok: false, detail: '演示环境：不支持本地 AI' }),
+    summaryAiProbe: async () => ({ ok: false, detail: '演示环境：不支持本地 AI' }),
+    screenshotStats: async () => ({ files: 0, bytes: 0 }),
+    clearScreenshots: async () => ({ removed: 0, bytes: 0 }),
+    aiStats: async () => ({
+      classify: { count: 0, success: 0, fail: 0, totalMs: 0, avgMs: null },
+      summarize: { count: 0, success: 0, fail: 0, totalMs: 0, avgMs: null }
+    })
   }
 }
 

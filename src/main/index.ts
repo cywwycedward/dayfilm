@@ -1,12 +1,19 @@
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, powerMonitor, session } from 'electron'
+import { readdirSync, rmSync, statSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { IPC } from '../shared/ipc'
 import type { Settings } from '../shared/settings'
 import { storyCandidates, type StorySuggestions } from '../shared/stories'
-import type { DayRollup, LiveState, Sample, ScreenplayExport } from '../shared/types'
+import type { AiOpStats, DayRollup, LiveState, Sample, ScreenplayExport } from '../shared/types'
 import { aiConfigured, probeModel, suggestStoriesWithModel } from './ai'
+import { probeDecision } from './decision-client'
+import { probeSummary } from './summary-client'
+import { CaptureCoordinator } from './coordinator'
+import { createCoordinator } from './coordinator/factory'
+import { migrateProjectRules } from './migrations/project-rules'
+import { projectsToRules } from './migrations/project-rules'
 import { loginItemSettings } from './autostart'
 import { createCapture, resolveCaptureScript, type Capture } from './capture'
 import { parseEdlDate, writeEdlFile } from './edl'
@@ -29,6 +36,7 @@ import {
   type SendChannel,
   type WindowChannel
 } from './ipc'
+import { SqliteStore } from './store/sqlite'
 import { MarksStore } from './marks'
 import { NotesStore } from './notes'
 import { buildScriptHtml } from './pdf'
@@ -45,6 +53,7 @@ import { SettingsStore } from './settings'
 import { registerShortcuts, type ShortcutResult } from './shortcuts'
 import { DayStore, localDate } from './store'
 import { WriteBuffer } from './store/buffer'
+import { migrate, needsMigration, formatMigrationResult } from './store/migration'
 import { createTray, type TrayHandle } from './tray'
 import { bindMaximizeEvents, createWindowActions } from './window-chrome'
 import type { TrayState } from './tray/tooltip'
@@ -67,7 +76,9 @@ let settings: SettingsStore
 let notes: NotesStore
 let marks: MarksStore
 let store: DayStore
+let sqliteStore: SqliteStore
 let cache: DayCache
+let coordinator: CaptureCoordinator | null = null
 let writeBuffer: WriteBuffer | null = null
 let capture: Capture | null = null
 let hud: HudHandle | null = null
@@ -110,6 +121,17 @@ function keptDays(): string[] {
   return days.filter((date) => date >= cutoff)
 }
 
+/** Get settings with SQLite projects as the source of truth */
+function getSettingsWithProjects(): Settings {
+  const baseSettings = settings.get()
+  const sqliteProjects = sqliteStore.listProjects()
+  const projectRules = projectsToRules(sqliteProjects)
+  return {
+    ...baseSettings,
+    projects: projectRules
+  }
+}
+
 function rollupFor(date: string): DayRollup {
   return cache.rollup(date, Date.now())
 }
@@ -126,7 +148,7 @@ function suggestDays(): DayRollup[] {
 /** 纯规则候选：不发网络请求，不写任何设置。 */
 function suggestStories(): StorySuggestions {
   try {
-    const rules = settings.get().projects
+    const rules = getSettingsWithProjects().projects
     return { candidates: storyCandidates(suggestDays(), rules), failure: null }
   } catch (error) {
     console.warn('[dayfilm] 读取最近 30 天失败', describeError(error))
@@ -140,7 +162,7 @@ async function aiStories(): Promise<StorySuggestions> {
   const ai = settings.get().ai
   if (!aiConfigured(ai)) return { candidates: base.candidates, failure: { kind: 'not-configured', detail: '模型通道未配置' } }
   const days = suggestDays()
-  const outcome = await suggestStoriesWithModel(ai, days, settings.get().projects)
+  const outcome = await suggestStoriesWithModel(ai, days, getSettingsWithProjects().projects)
   const merged = [...base.candidates]
   for (const candidate of outcome.candidates) {
     const clash = merged.some((item) => item.term.includes(candidate.term) || candidate.term.includes(item.term))
@@ -154,6 +176,20 @@ function liveState(): LiveState {
   const now = Date.now()
   const samples = cache.samples(date)
   const day = cache.rollup(date, now)
+
+  // 当前项目与摘要来自 SQLite（分类链路写入），JSONL 采样不带项目字段
+  let currentProject: { id: number; name: string } | null = null
+  let currentSummary: string | null = null
+  const daySamples = sqliteStore.readDaySamples(date)
+  const latest = daySamples[daySamples.length - 1]
+  if (latest && latest.projectId !== null) {
+    const project = sqliteStore.getProject(latest.projectId)
+    if (project) {
+      currentProject = { id: project.id, name: project.name }
+      currentSummary = sqliteStore.latestSummary(project.id)
+    }
+  }
+
   return {
     capturing: status.capturing,
     captureError: status.error,
@@ -161,7 +197,9 @@ function liveState(): LiveState {
     paused: isPaused(),
     now,
     scene: liveScene(samples, day, date, now),
-    day
+    day,
+    currentProject,
+    currentSummary
   }
 }
 
@@ -198,7 +236,7 @@ async function exportScreenplay(date: string): Promise<ScreenplayExport> {
   const target = ensureMarkdownPath(result.filePath)
   try {
     // 手记与项目规则参与导出（规格 R23.4 / R26.1）
-    const text = renderScreenplay(rollupFor(date), { note: notes.get(date), projects: settings.get().projects })
+    const text = renderScreenplay(rollupFor(date), { note: notes.get(date), projects: getSettingsWithProjects().projects })
     await writeFile(target, text, 'utf8')
   } catch (error) {
     throw new Error(`剧本保存失败：${describeWriteError(error)}`)
@@ -256,7 +294,7 @@ async function exportPdf(rawDate: unknown): Promise<{ path: string }> {
   const result = focused ? await dialog.showSaveDialog(focused, options) : await dialog.showSaveDialog(options)
   if (result.canceled || !result.filePath) return { path: '' }
   const target = ensureExtension(result.filePath, 'pdf')
-  const html = buildScriptHtml(rollupFor(date), { note: notes.get(date), projects: settings.get().projects })
+  const html = buildScriptHtml(rollupFor(date), { note: notes.get(date), projects: getSettingsWithProjects().projects })
   await writePdf(html, target)
   return { path: target }
 }
@@ -346,10 +384,10 @@ function registerIpc(): void {
     search: (query) => searchOutcome(query, { retained: keptDays, day: rollupFor }),
     previousEpisode: (date) =>
       typeof date === 'string' && DATE_PATTERN.test(date)
-        ? previousEpisode(date, { retained: keptDays, day: rollupFor, projects: () => settings.get().projects })
+        ? previousEpisode(date, { retained: keptDays, day: rollupFor, projects: () => getSettingsWithProjects().projects })
         : null,
     exportScreenplay: (date) => (typeof date === 'string' ? exportScreenplay(date) : { path: '' }),
-    getSettings: () => settings.get(),
+    getSettings: () => getSettingsWithProjects(),
     setSettings: (patch) => applySettings(patch),
     getNote: (date) => (typeof date === 'string' && DATE_PATTERN.test(date) ? notes.get(date) : ''),
     setNote: (date, text) => {
@@ -366,7 +404,31 @@ function registerIpc(): void {
     setHud: (visible) => setHudVisible(visible),
     quit: () => {
       quitApp()
-    }
+    },
+    listProjects: () => sqliteStore.listProjects(),
+    createProject: (name, description) => {
+      if (typeof name !== 'string' || typeof description !== 'string') {
+        throw new Error('Invalid project data')
+      }
+      return sqliteStore.createProject(name, description)
+    },
+    updateProject: (id, name, description) => {
+      if (typeof id !== 'number' || typeof name !== 'string' || typeof description !== 'string') {
+        throw new Error('Invalid project data')
+      }
+      sqliteStore.updateProject(id, name, description)
+    },
+    deleteProject: (id) => {
+      if (typeof id !== 'number') {
+        throw new Error('Invalid project ID')
+      }
+      sqliteStore.deleteProject(id)
+    },
+    localAiProbe: (config) => classifyProbe(config),
+    summaryAiProbe: (config) => summaryProbe(config),
+    screenshotStats: () => screenshotUsage(),
+    clearScreenshots: () => clearAllScreenshots(),
+    aiStats: () => aiStatsToday()
   })
   // 通道清单是单一来源：新增通道却漏给守卫，tests/main/ipc.test.ts 会失败。
   for (const channel of Object.values(GUARDED_CHANNELS)) handleIpc(channel, handlers[channel])
@@ -379,7 +441,7 @@ function registerIpc(): void {
   for (const channel of Object.values(WINDOW_CHANNELS)) handleIpc(channel, windowHandlers[channel])
 }
 
-/** 应用设置变更的副作用：暂停/继续采集、同步启动项、立即清理过期数据、HUD 显隐。 */
+/** 应用设置变更的副作用：暂停/继续采集、同步启动项、立即清理过期数据、HUD 显隐、本地 AI 接线。 */
 function applySettings(patch: unknown): Settings {
   const before = settings.get()
   const next = settings.update(patch)
@@ -392,6 +454,15 @@ function applySettings(patch: unknown): Settings {
   if (next.retentionDays !== before.retentionDays) runRetention()
   // 自动花絮阈值影响所有已加载日期的汇总：改了就把缓存全清，下次读取按新规则算
   if (next.autoExtraUnderSec !== before.autoExtraUnderSec) cache.invalidate()
+  // 本地项目 AI 配置变了就重建协调器（关闭/缺配置时停用）
+  if (JSON.stringify(next.localAi) !== JSON.stringify(before.localAi)) {
+    buildCoordinator()
+  }
+  // 采样/截图周期变了：重启采集进程带上新参数（暂停中则下次启动生效）
+  if (next.sampleIntervalSec !== before.sampleIntervalSec && capture) {
+    stopCapture()
+    startCapture()
+  }
   broadcast()
   return next
 }
@@ -424,6 +495,108 @@ function checkDayFileSize(date: string): void {
 
 function onSample(raw: Sample): void {
   ingest?.(raw)
+  // AI classification and screenshot capture in background
+  if (coordinator) {
+    const day = localDate(raw.t)
+    void coordinator.handleSample(day, raw)
+  }
+}
+
+/**
+ * 构造（或停用）采集协调器：本地项目 AI 启用且两个模型都配置齐全时才接线。
+ * 非 loopback 或其它配置错误会被客户端构造器拒绝，这里捕获后停用并告警。
+ * 接线成功后预热两个模型（keep_alive -1 常驻），失败只记日志不阻塞启动。
+ */
+function buildCoordinator(): void {
+  coordinator?.stop()
+  coordinator = null
+  try {
+    coordinator = createCoordinator({
+      userData: app.getPath('userData'),
+      localAi: settings.get().localAi,
+      store: sqliteStore
+    })
+    if (coordinator) {
+      void coordinator.prewarm().catch((error) => {
+        console.warn('[dayfilm] 本地模型预热失败', describeError(error))
+      })
+    }
+  } catch (error) {
+    coordinator = null
+    console.warn('[dayfilm] 本地项目 AI 初始化失败，已停用', describeError(error))
+  }
+}
+
+/** 测试分类（Decision）：最小 systemone 请求并检查 answers。 */
+function classifyProbe(config: unknown): Promise<{ ok: boolean; detail: string }> {
+  return probeDecision(parseProbeConfig(config))
+}
+
+/** 测试摘要（Vision Chat）：最小 chat 请求并检查返回文本。 */
+function summaryProbe(config: unknown): Promise<{ ok: boolean; detail: string }> {
+  return probeSummary(parseProbeConfig(config))
+}
+
+/** 测试连接的入参归一：baseUrl/model/timeoutMs，缺字段时交给探针报可读错误。 */
+function parseProbeConfig(config: unknown): { baseUrl: string; model: string; timeoutMs: number } {
+  if (typeof config !== 'object' || config === null || Array.isArray(config)) {
+    return { baseUrl: '', model: '', timeoutMs: 30_000 }
+  }
+  const record = config as Record<string, unknown>
+  const baseUrl = typeof record.baseUrl === 'string' ? record.baseUrl.trim() : ''
+  const model = typeof record.model === 'string' ? record.model.trim() : ''
+  const timeoutMs =
+    typeof record.timeoutMs === 'number' && Number.isFinite(record.timeoutMs) ? Math.round(record.timeoutMs) : 30_000
+  if (!baseUrl || !model) {
+    return { baseUrl: '', model: '', timeoutMs }
+  }
+  return { baseUrl, model, timeoutMs }
+}
+
+/** 截图目录占用：递归统计文件数与字节数。 */
+function screenshotUsage(): { files: number; bytes: number } {
+  const root = join(app.getPath('userData'), 'screenshots')
+  let files = 0
+  let bytes = 0
+  const walk = (current: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = join(current, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.isFile()) {
+        try {
+          bytes += statSync(full).size
+          files += 1
+        } catch {
+          // 单文件统计失败不影响整体
+        }
+      }
+    }
+  }
+  try {
+    walk(root)
+  } catch {
+    // 目录不存在：0 文件 0 字节
+  }
+  return { files, bytes }
+}
+
+/** 手动清理：删除全部截图文件与数据库记录。 */
+function clearAllScreenshots(): { removed: number; bytes: number } {
+  const before = screenshotUsage()
+  try {
+    rmSync(join(app.getPath('userData'), 'screenshots'), { recursive: true, force: true })
+  } catch (error) {
+    console.warn('[dayfilm] 清理截图目录失败', describeError(error))
+  }
+  sqliteStore.clearScreenshots()
+  return { removed: before.files, bytes: before.bytes }
+}
+
+/** 今日（本地零点起）的 AI 调用统计。 */
+function aiStatsToday(): { classify: AiOpStats; summarize: AiOpStats } {
+  const start = new Date()
+  start.setHours(0, 0, 0, 0)
+  return sqliteStore.aiStatsSince(start.getTime())
 }
 
 function startCapture(): void {
@@ -434,6 +607,7 @@ function startCapture(): void {
       appPath: app.getAppPath(),
       resourcesPath: process.resourcesPath
     }),
+    intervalMs: settings.get().sampleIntervalSec * 1000,
     onSample,
     onStatus(next) {
       status = next
@@ -630,12 +804,33 @@ function setupPowerMonitor(): void {  powerMonitor.on('suspend', () => {
 if (app.requestSingleInstanceLock()) {
   app.on('second-instance', () => showWindow())
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     const root = app.getPath('userData')
+    
+    // 检查并执行 JSONL → SQLite 迁移
+    if (needsMigration(root)) {
+      console.log('[dayfilm] 检测到 JSONL 文件，开始迁移到 SQLite...')
+      const migrationResult = migrate(root)
+      console.log(formatMigrationResult(migrationResult))
+      
+      if (!migrationResult.success) {
+        dialog.showErrorBox(
+          'Dayfilm 数据迁移失败',
+          `无法将历史数据迁移到新格式。\n\n错误：${migrationResult.errors[0]?.message || '未知错误'}\n\n应用将继续启动，但可能无法访问历史数据。`
+        )
+      } else if (migrationResult.migratedSamples > 0) {
+        console.log(`[dayfilm] 迁移成功：${migrationResult.migratedDays} 天，${migrationResult.migratedSamples} 条采样`)
+      }
+    }
+    
     settings = new SettingsStore(root)
     notes = new NotesStore(root)
     marks = new MarksStore(root)
     store = new DayStore(root)
+    sqliteStore = new SqliteStore(join(root, 'dayfilm.db'))
+    
+    // Migrate legacy ProjectRule terms to SQLite projects
+    await migrateProjectRules(settings.get().projects, sqliteStore)
     cache = new DayCache({
       load: (date) => store.readDay(date),
       keep: SELF_EXE.length > 0 ? (sample) => sample.exe !== SELF_EXE : undefined,
@@ -643,6 +838,9 @@ if (app.requestSingleInstanceLock()) {
       marks: (date) => marks.get(date),
       autoExtraUnderSec: () => settings.get().autoExtraUnderSec
     })
+
+    // 本地项目 AI：启用且配置齐全时接线（截图 → 分类 → 摘要）
+    buildCoordinator()
     const buffer = new WriteBuffer({
       write: (sample) => store.append(sample),
       onError: (message) => {
@@ -694,6 +892,8 @@ if (app.requestSingleInstanceLock()) {
     // 先停采集，再冲刷缓冲，避免收尾期间还有新采样进缓冲。
     stopCapture()
     ingest = null
+    coordinator?.stop()
+    coordinator = null
     writeBuffer?.stop()
     writeBuffer?.drain()
     writeBuffer = null

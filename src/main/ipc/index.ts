@@ -1,7 +1,7 @@
 import { IPC } from '../../shared/ipc'
 import type { Settings } from '../../shared/settings'
 import type { StorySuggestions } from '../../shared/stories'
-import type { DayRollup, EpisodeRef, LiveState, ScreenplayExport, SearchOutcome } from '../../shared/types'
+import type { AiOpStats, DayRollup, EpisodeRef, LiveState, ScreenplayExport, SearchOutcome } from '../../shared/types'
 
 /**
  * 受来源守卫包装的 invoke 通道：`IPC` 里除单向推送的 `tick` 之外全部。
@@ -26,7 +26,16 @@ export const GUARDED_CHANNELS = {
   aiStories: IPC.aiStories,
   aiProbe: IPC.aiProbe,
   setHud: IPC.setHud,
-  quit: IPC.quit
+  quit: IPC.quit,
+  listProjects: IPC.listProjects,
+  createProject: IPC.createProject,
+  updateProject: IPC.updateProject,
+  deleteProject: IPC.deleteProject,
+  localAiProbe: IPC.localAiProbe,
+  summaryAiProbe: IPC.summaryAiProbe,
+  screenshotStats: IPC.screenshotStats,
+  clearScreenshots: IPC.clearScreenshots,
+  aiStats: IPC.aiStats
 } as const
 
 export type GuardedChannel = (typeof GUARDED_CHANNELS)[keyof typeof GUARDED_CHANNELS]
@@ -102,6 +111,15 @@ export interface IpcDeps {
   aiProbe(): Promise<{ ok: boolean; detail: string }>
   setHud(visible: unknown): { visible: boolean }
   quit(): void
+  listProjects(): Array<{ id: number; name: string; description: string; color: string }>
+  createProject(name: unknown, description: unknown): number
+  updateProject(id: unknown, name: unknown, description: unknown): void
+  deleteProject(id: unknown): void
+  localAiProbe(config: unknown): Promise<{ ok: boolean; detail: string }>
+  summaryAiProbe(config: unknown): Promise<{ ok: boolean; detail: string }>
+  screenshotStats(): { files: number; bytes: number }
+  clearScreenshots(): { removed: number; bytes: number }
+  aiStats(): { classify: AiOpStats; summarize: AiOpStats }
 }
 
 /** 通道 → 实现。`Record<GuardedChannel, …>` 保证漏一个通道就编译不过。 */
@@ -125,7 +143,16 @@ export function createHandlers(deps: IpcDeps): Record<GuardedChannel, GuardedHan
     [IPC.aiStories]: () => deps.aiStories(),
     [IPC.aiProbe]: () => deps.aiProbe(),
     [IPC.setHud]: (visible) => deps.setHud(visible),
-    [IPC.quit]: () => deps.quit()
+    [IPC.quit]: () => deps.quit(),
+    [IPC.listProjects]: () => deps.listProjects(),
+    [IPC.createProject]: (name, description) => deps.createProject(name, description),
+    [IPC.updateProject]: (id, name, description) => deps.updateProject(id, name, description),
+    [IPC.deleteProject]: (id) => deps.deleteProject(id),
+    [IPC.localAiProbe]: (config) => deps.localAiProbe(config),
+    [IPC.summaryAiProbe]: (config) => deps.summaryAiProbe(config),
+    [IPC.screenshotStats]: () => deps.screenshotStats(),
+    [IPC.clearScreenshots]: () => deps.clearScreenshots(),
+    [IPC.aiStats]: () => deps.aiStats()
   }
 }
 

@@ -27,6 +27,8 @@ const exeEl = need<HTMLElement>('hudExe')
 const elapsedEl = need<HTMLElement>('hudElapsed')
 const elapsedPrefixEl = need<HTMLElement>('hudElapsedPrefix')
 const titleEl = need<HTMLElement>('hudTitle')
+const projectEl = need<HTMLElement>('hudProject')
+const summaryEl = need<HTMLElement>('hudSummary')
 const rhythmEl = need<HTMLElement>('hudRhythm')
 const shotsEl = need<HTMLElement>('hudShots')
 const cutsEl = need<HTMLElement>('hudCuts')
@@ -56,6 +58,9 @@ function paint(now: number): void {
   stateEl.textContent = view.status
   exeEl.textContent = view.exe
   titleEl.textContent = view.title
+  projectEl.textContent = current.currentProject ? `📂 ${current.currentProject.name}` : ''
+  summaryEl.textContent = current.currentSummary ?? ''
+  summaryEl.hidden = !current.currentSummary
   elapsedEl.textContent = view.elapsedText
   elapsedPrefixEl.hidden = view.elapsedPrefix.length === 0
   elapsedPrefixEl.textContent = view.elapsedPrefix

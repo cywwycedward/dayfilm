@@ -8,8 +8,13 @@
 # host never leaves an orphan sampling loop behind.
 param(
   # Parent process to watch. 0 disables the check, for manual debugging.
-  [int]$ParentPid = 0
+  [int]$ParentPid = 0,
+  # Sampling period in milliseconds. Clamped to 2000..60000; default 5000.
+  [int]$IntervalMs = 5000
 )
+
+if ($IntervalMs -lt 2000) { $IntervalMs = 2000 }
+if ($IntervalMs -gt 60000) { $IntervalMs = 60000 }
 
 $ErrorActionPreference = 'Continue'
 
@@ -154,5 +159,5 @@ while ($true) {
     exit 0
   }
 
-  Start-Sleep -Milliseconds 2000
+  Start-Sleep -Milliseconds $IntervalMs
 }

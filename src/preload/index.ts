@@ -27,7 +27,16 @@ const api: DayfilmApi = {
     const handler = (_e: unknown, state: LiveState): void => cb(state)
     ipcRenderer.on(IPC.tick, handler)
     return () => ipcRenderer.removeListener(IPC.tick, handler)
-  }
+  },
+  listProjects: () => ipcRenderer.invoke(IPC.listProjects),
+  createProject: (name, description) => ipcRenderer.invoke(IPC.createProject, name, description),
+  updateProject: (id, name, description) => ipcRenderer.invoke(IPC.updateProject, id, name, description),
+  deleteProject: (id) => ipcRenderer.invoke(IPC.deleteProject, id),
+  localAiProbe: (config) => ipcRenderer.invoke(IPC.localAiProbe, config),
+  summaryAiProbe: (config) => ipcRenderer.invoke(IPC.summaryAiProbe, config),
+  screenshotStats: () => ipcRenderer.invoke(IPC.screenshotStats),
+  clearScreenshots: () => ipcRenderer.invoke(IPC.clearScreenshots),
+  aiStats: () => ipcRenderer.invoke(IPC.aiStats)
 }
 
 contextBridge.exposeInMainWorld('dayfilm', api)
