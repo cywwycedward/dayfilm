@@ -234,7 +234,9 @@ export function buildMockLive(
     scene: last && last.kind === 'shot' ? last : null,
     day,
     currentProject: null,
-    currentSummary: null
+    currentSummary: null,
+    summaryLoading: false,
+    aiEnabled: false
   }
 }
 

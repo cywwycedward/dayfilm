@@ -98,6 +98,10 @@ export interface LiveState {
   currentProject: { id: number; name: string } | null
   /** 当前项目最近一条 AI 摘要（没有则 null） */
   currentSummary: string | null
+  /** AI 摘要正在生成中（HUD 显示加载态） */
+  summaryLoading: boolean
+  /** AI 功能是否启用（coordinator 构建成功） */
+  aiEnabled: boolean
 }
 
 export interface ScreenplayExport {

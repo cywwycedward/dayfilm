@@ -41,8 +41,10 @@ const EMPTY_LIVE: LiveState = {
   scene: null,
   day: EMPTY_DAY,
   currentProject: null,
-  currentSummary: null
-}
+  currentSummary: null,
+    summaryLoading: false,
+    aiEnabled: false
+  }
 
 const EMPTY_SEARCH: SearchOutcome = { hits: [], coverage: 'full', retainedFrom: null }
 

@@ -55,6 +55,10 @@ export class CaptureCoordinator {
   private isProcessingQueue = false
   /** 每天的当前项目段；值为 null 表示“不在任何项目里” */
   private segmentByDay = new Map<string, ProjectSegment | null>()
+  /** 同窗口复用上次结果（5 分钟内），避免积压时丢弃采样导致 HUD 项目名间歇性空白。 */
+  private lastClassifiedProject = new Map<string, { projectId: number; timestamp: number }>()
+  /** 正在生成摘要（HUD 显示加载态用） */
+  private summaryInProgress = false
 
   constructor(config: CaptureCoordinatorConfig) {
     this.config = config
@@ -192,11 +196,24 @@ export class CaptureCoordinator {
       // 置信度低于阈值时不落项目（模型答了但拿不准）
       const accepted =
         result.projectId !== null && result.confidence >= this.config.minConfidence
-      const projectId = accepted ? result.projectId : null
+      let projectId = accepted ? result.projectId : null
+
+      // 新增：同窗口复用上次结果（5 分钟内），避免积压时丢弃导致 HUD 项目名间歇性空白
+      if (projectId === null) {
+        const key = `${pending.sample.exe}::${pending.sample.title}`
+        const prev = this.lastClassifiedProject.get(key)
+        if (prev && Date.now() - prev.timestamp < 300_000) {
+          projectId = prev.projectId
+        }
+      }
 
       // 更新数据库中的 project_id
       if (projectId !== null) {
         this.config.store.updateSampleProject(pending.day, pending.sample.t, projectId, result.confidence)
+        
+        // 更新缓存
+        const key = `${pending.sample.exe}::${pending.sample.title}`
+        this.lastClassifiedProject.set(key, { projectId, timestamp: Date.now() })
       }
 
       // 项目切换：A→B（B 可以是 null）时为 A 生成摘要
@@ -257,33 +274,41 @@ export class CaptureCoordinator {
     const project = this.config.getProjects().find((item) => item.id === segment.projectId)
     if (!project) return
 
-    const summary = await this.config.summaryClient.summarize({
-      projectId: segment.projectId,
-      projectName: project.name,
-      projectDescription: project.description,
-      screenshotPaths,
-      titles
-    })
+    this.summaryInProgress = true
+    try {
+      const summary = await this.config.summaryClient.summarize({
+        projectId: segment.projectId,
+        projectName: project.name,
+        projectDescription: project.description,
+        screenshotPaths,
+        titles
+      })
 
-    // 统计：模型路径成功，确定性降级算失败（reasoning 标记）
-    this.config.store.recordAiStat(
-      'summarize',
-      !summary.reasoning?.startsWith('fallback:'),
-      summary.latencyMs,
-      summary.reasoning ?? null
-    )
+      // 统计：模型路径成功，确定性降级算失败（reasoning 标记）
+      this.config.store.recordAiStat(
+        'summarize',
+        !summary.reasoning?.startsWith('fallback:'),
+        summary.latencyMs,
+        summary.reasoning ?? null
+      )
 
-    // 降级摘要（"在 X 中工作了 N 分钟"）也落库：内容是确定性的，不虚构
-    const model = summary.usedImages ? 'local-vision' : 'local-text'
-    this.config.store.createSummary({
-      projectId: segment.projectId,
-      content: summary.summary,
-      startT: segment.startedAt,
-      endT: switchT,
-      confidence: summary.confidence,
-      model,
-      latencyMs: summary.latencyMs
-    })
+      // 降级摘要（"在 X 中工作了 N 分钟"）也落库：内容是确定性的，不虚构
+      const model = summary.usedImages ? 'local-vision' : 'local-text'
+      this.config.store.createSummary({
+        projectId: segment.projectId,
+        content: summary.summary,
+        startT: segment.startedAt,
+        endT: switchT,
+        confidence: summary.confidence,
+        model,
+        latencyMs: summary.latencyMs
+      })
+    } catch (error) {
+      console.error('[CaptureCoordinator] Summary generation failed:', error)
+      this.config.store.recordAiStat('summarize', false, null, error instanceof Error ? error.message : String(error))
+    } finally {
+      this.summaryInProgress = false
+    }
   }
 
   /**
@@ -318,5 +343,12 @@ export class CaptureCoordinator {
       queueLength: this.classificationQueue.length,
       isProcessing: this.isProcessingQueue
     }
+  }
+
+  /**
+   * 正在生成摘要（HUD 显示加载态用）
+   */
+  isSummarizing(): boolean {
+    return this.summaryInProgress
   }
 }

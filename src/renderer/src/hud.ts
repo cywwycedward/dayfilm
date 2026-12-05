@@ -58,7 +58,24 @@ function paint(now: number): void {
   stateEl.textContent = view.status
   exeEl.textContent = view.exe
   titleEl.textContent = view.title
-  projectEl.textContent = current.currentProject ? `📂 ${current.currentProject.name}` : ''
+  
+  // 项目名显示逻辑：加载态 > 不可用 > 未分类 > 正常显示
+  if (current.currentProject) {
+    projectEl.textContent = `📂 ${current.currentProject.name}`
+    projectEl.classList.remove('is-loading', 'is-error')
+  } else if (current.summaryLoading) {
+    projectEl.textContent = '💭 正在生成思路提示…'
+    projectEl.classList.add('is-loading')
+    projectEl.classList.remove('is-error')
+  } else if (!current.aiEnabled) {
+    projectEl.textContent = '⚠️ AI 不可用'
+    projectEl.classList.add('is-error')
+    projectEl.classList.remove('is-loading')
+  } else {
+    projectEl.textContent = '📂 未分类'
+    projectEl.classList.remove('is-loading', 'is-error')
+  }
+  
   summaryEl.textContent = current.currentSummary ?? ''
   summaryEl.hidden = !current.currentSummary
   elapsedEl.textContent = view.elapsedText

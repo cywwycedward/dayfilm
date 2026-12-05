@@ -5,6 +5,8 @@ import { applyMarks } from './index'
 export interface DayCacheOptions {
   /** 从磁盘读某一天的采样 */
   load(date: string): Sample[]
+  /** 迁移后优先从 SQLite 读（带 projectId），未迁移时回退 load */
+  loadSqlite?(date: string): Array<Sample & { projectId: number | null }>
   /** 只把满足条件的采样喂给聚合器（例如剔除 Dayfilm 自身窗口，规格 R1.3） */
   keep?(sample: Sample): boolean
   /** 某天的导演剪辑版标记（镜头开始时刻 → 标记）；标记是读取时的叠加层，不进增量状态 */
@@ -82,7 +84,8 @@ export class DayCache {
       this.entries.set(date, cached)
       return cached
     }
-    const samples = this.options.load(date)
+    // 优先从 SQLite 读（迁移后的数据带 projectId），未迁移时回退 JSONL
+    const samples = this.options.loadSqlite ? this.options.loadSqlite(date) : this.options.load(date)
     const entry: Entry = { samples, aggregator: this.build(date, samples) }
     this.entries.set(date, entry)
     while (this.entries.size > this.limit) {

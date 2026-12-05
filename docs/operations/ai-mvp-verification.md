@@ -197,3 +197,53 @@ NATIVE OK in Electron 45.6.1   # active-win + better-sqlite3 + sharp 全部可�
 - **已完成并测试**：双模型拆分（分类=Decision /v1/systemone，摘要=Vision Chat）、loopback 白名单、迁移、minConfidence、预热与 keep_alive、双探针、HUD 摘要行。真实 Ollama 双链路（含带图）已实测跑通。**真机 GUI 验收部分通过**（33 采样、31 分类（94%）、HUD 截图、配置持久化，0 截图（节流）、0 摘要（agent-desktop 失败），见证据文件）。
 - **受限项有合理解释**：截图节流（空闲 ≥60s 跳过）、摘要未触发（需项目切换）、双模型常驻（需 OLLAMA_MAX_LOADED_MODELS=2）。
 - **明确的 P1**：用户纠正学习、截图自动清理、细粒度摘要/OCR（阶段 2/3）。
+
+---
+
+## 5. 已知偏差与遗留项（2025-01-20 补充）
+
+### 5.1 设计要求 vs 实际实现
+
+| 设计要求 | 实现状态 | 影响 | 处置 |
+| --- | --- | --- | --- |
+| Vercel AI SDK（§3.1、§7.1） | 手写 fetch | ADR 0007；无重试/流，满足当前需求 | 阶段 3 按需换 `ollama` 客户端 |
+| 摘要 20 张图（§6.3、NFR-02） | 动态上限 5 张（4096 context） | p95<15s 口径不适用；已用真实模型验证无 400 | 换 `qwen3-vl:8b` 时自动扩容 |
+| 纯规则分类（§12.2、Week2） | 未实现 | 分类失败 → 未分类；关键词兜底属阶段二 | 文档自相矛盾需裁决 |
+| 7 天自动清理截图（§11.2、NFR-03） | 只手动清空 | 阶段 2 补齐（`runRetention` 挂截图清理） | 待办 |
+| 用户纠正分类（FR-11/§8.1/Week3） | 未实现 | 文档自相矛盾（P1 阶段二 vs Week3 阶段一）需裁决 | 待裁决 |
+| HUD 360×200 | 实现 360×220 | 摘要行占 20px | 可接受 |
+| 项目新增对话框（颜色选择） | 用 `prompt()` 两次，颜色固定 `#3b82f6` | 阶段 1 补齐 | 待办 |
+
+### 5.2 阶段 0（2025-01-20）补齐项
+
+**已修复的核心阻断**：
+
+1. **数据链路打通**：
+   - `enrichRollupWithSqlite`：给 `getDay` 返回的 rollup 补充 SQLite 的 `projectId` 与 `summary`
+   - `DayCache` 新增 `loadSqlite` 优先读 SQLite（带 `projectId`），回退 JSONL
+   - 修复：迁移后主窗口能显示 `days.backup` 里的历史日数据
+
+2. **分类回填兜底**：
+   - `lastClassifiedProject` 缓存：同窗口 5 分钟内复用上次分类结果
+   - 修复：队列积压时丢弃采样不再导致 HUD 项目名间歇性空白
+
+3. **HUD 文案完整**：
+   - `LiveState` 新增 `summaryLoading`（摘要加载中）、`aiEnabled`（AI 是否启用）
+   - HUD 显示优先级：加载态（💭 正在生成思路提示…）> 不可用（⚠️ AI 不可用）> 未分类（📂 未分类）> 正常项目名
+   - `CaptureCoordinator.isSummarizing()` + `summaryInProgress` 标志位
+
+4. **ADR 记录**：`docs/agents/adr/0007-ai-client-no-sdk.md`，说明为何不用 Vercel AI SDK
+
+### 5.3 验收证据缺口（需补）
+
+- **性能**：只有单点（分类热 316ms / 冷 11–28s；摘要 12.9s），无 p95 → NFR-01/02、§9.4 的表格填不出来
+- **准确率**：33 条采样 94%，不是 §9.3 的"3 个项目切换 20 次 / 100 次切换人工判定"（NFR-05）
+- **GUI 全链路**：截图 0、摘要 0（agent-desktop 失败、空闲节流）；摘要只有 probe 级验证（5/20 图、无 400）
+- **迁移规模**：无 150 万条 / 30 天集成测试，无迁移进度条（Week1 Day3-4）
+- **降级**：没做过"停 Ollama 启动应用"的端到端记录（§9.2、NFR-08）
+
+### 5.4 交付物缺口
+
+- 版本仍是 `4.4.0`，没有 `v5.0.0-alpha.1`，没有 tag（Week4 Day27-28）
+- README 仍写"试验分支 `feature/ai-project-mvp`"（分支已删）
+- `develop` 领先 `origin/develop` 77 个提交，未推送

@@ -136,6 +136,32 @@ function rollupFor(date: string): DayRollup {
   return cache.rollup(date, Date.now())
 }
 
+/**
+ * 给 rollup 的 scenes 补充 SQLite 的 projectId 与 summary（迁移后新增的采样只在 SQLite）。
+ * 按 scene.start 匹配 sample.t，scene 来自 JSONL 聚合，项目分类与摘要来自 SQLite。
+ */
+function enrichRollupWithSqlite(rollup: DayRollup): DayRollup {
+  const samples = sqliteStore.readDaySamples(rollup.date)
+  if (samples.length === 0) return rollup  // 还没迁移或这天没有采样
+
+  // 按 t 建索引：scene.start 就是这个 run 的第一条采样的 t
+  const projectByT = new Map<number, number | null>()
+  for (const s of samples) {
+    if (s.projectId !== null) projectByT.set(s.t, s.projectId)
+  }
+
+  // 给每个 scene 补充 projectId 与 summary
+  const enriched = rollup.scenes.map((scene) => {
+    const projectId = projectByT.get(scene.start) ?? null
+    if (projectId === null) return scene
+
+    const summary = sqliteStore.latestSummary(projectId)
+    return { ...scene, projectId, summary }
+  })
+
+  return { ...rollup, scenes: enriched }
+}
+
 /** 候选与模型摘要都只看最近 30 天，按日期倒序取窗口。 */
 function suggestDays(): DayRollup[] {
   return [...keptDays()]
@@ -199,7 +225,9 @@ function liveState(): LiveState {
     scene: liveScene(samples, day, date, now),
     day,
     currentProject,
-    currentSummary
+    currentSummary,
+    summaryLoading: coordinator?.isSummarizing() ?? false,
+    aiEnabled: coordinator !== null
   }
 }
 
@@ -374,10 +402,10 @@ function registerIpc(): void {
   const handlers = createHandlers({
     getDay: (date) => {
       const request = parseDayRequest(date)
-      if (request.kind === 'today') return rollupFor(todayKey())
+      if (request.kind === 'today') return enrichRollupWithSqlite(rollupFor(todayKey()))
       // 非法日期回填请求的日期，而不是写成今天
       if (request.kind === 'invalid') return buildDayRollup([], request.date, Date.now())
-      return rollupFor(request.date)
+      return enrichRollupWithSqlite(rollupFor(request.date))
     },
     listDays: () => keptDays(),
     live: () => liveState(),
@@ -833,6 +861,7 @@ if (app.requestSingleInstanceLock()) {
     await migrateProjectRules(settings.get().projects, sqliteStore)
     cache = new DayCache({
       load: (date) => store.readDay(date),
+      loadSqlite: (date) => sqliteStore.readDaySamples(date),
       keep: SELF_EXE.length > 0 ? (sample) => sample.exe !== SELF_EXE : undefined,
       // 标记是读取时叠加的，变了不需要重建增量状态
       marks: (date) => marks.get(date),
