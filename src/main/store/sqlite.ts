@@ -446,6 +446,12 @@ export class SqliteStore {
     return this.db.prepare('DELETE FROM screenshots').run().changes
   }
 
+  /** 按日期前缀删除截图记录（retention 清理用）；path 格式 "screenshots/YYYY-MM-DD/..." */
+  deleteScreenshotsByDate(date: string): number {
+    const pattern = `screenshots/${date}/%`
+    return this.db.prepare('DELETE FROM screenshots WHERE path LIKE ?').run(pattern).changes
+  }
+
   /** 记录一次分类/摘要调用（成功或失败与耗时，设置页「今日统计」读它）。 */
   recordAiStat(
     operation: 'classify' | 'summarize',

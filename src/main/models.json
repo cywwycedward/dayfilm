@@ -1,0 +1,31 @@
+{
+  "$schema": "https://dayfilm.dev/schemas/models.json",
+  "models": {
+    "d1-omni:600m": {
+      "contextWindow": 32768,
+      "input": ["text", "image"],
+      "maxImages": 20,
+      "imageTokensPer512px": 400,
+      "costPer1kTokens": 0,
+      "reasoning": false
+    },
+    "qwen3-vl:2b": {
+      "contextWindow": 4096,
+      "input": ["text", "image"],
+      "maxImages": 20,
+      "imageTokensPer512px": 500,
+      "costPer1kTokens": 0,
+      "reasoning": false,
+      "thinkMode": true
+    },
+    "qwen3-vl:8b": {
+      "contextWindow": 32768,
+      "input": ["text", "image"],
+      "maxImages": 60,
+      "imageTokensPer512px": 400,
+      "costPer1kTokens": 0,
+      "reasoning": false,
+      "thinkMode": true
+    }
+  }
+}

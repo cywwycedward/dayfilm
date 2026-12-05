@@ -505,7 +505,13 @@ function applyAutoStart(openAtLogin: boolean): void {
 }
 
 function runRetention(): void {
-  const result = cleanupExpired(store, settings.get().retentionDays, Date.now())
+  const result = cleanupExpired(
+    store,
+    sqliteStore,
+    app.getPath('userData'),
+    settings.get().retentionDays,
+    Date.now()
+  )
   for (const date of result.removed) cache.invalidate(date)
   retentionError =
     result.errors.length > 0

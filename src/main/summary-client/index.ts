@@ -9,11 +9,14 @@
  * 策略：优先 /v1/chat/completions（任务书口径，max_tokens 给足 thinking 余量）；
  * content 为空时回退原生 /api/chat（think:false）；都拿不到就确定性降级。
  * keep_alive: -1 常驻 GPU（与决策模型一起占约 2.7GB，6GB 显存内）。
+ *
+ * v5.2 新增：使用模型元数据（models.ts）计算图片预算，支持换模型时自动调整。
  */
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import sharp from 'sharp'
+import { getModelMetadata, calculateImageBudget } from '../models'
 
 export interface SummaryClientConfig {
   baseUrl: string // 例如 http://127.0.0.1:11434/v1（无 /v1 后缀也会归一）
@@ -95,11 +98,17 @@ function readImageAsBase64(baseDir: string, relativePath: string): string | null
 }
 
 /**
- * 计算动态图片上限：基于保守的 context 预算和图片 token 估算。
- * 4096 context - 1500 文本/回答 = 2596，每张 512px 图约 500 token，取 5 作为默认上限。
+ * 计算动态图片上限：基于模型元数据和图片 token 估算。
+ * 旧版硬编码 4096 context，现按模型名查元数据计算。
+ * 回退值：qwen3-vl:2b = 5，qwen3-vl:8b = 60。
  */
-function computeMaxImages(): number {
-  return Math.floor((CONSERVATIVE_CONTEXT_BUDGET - TEXT_AND_RESPONSE_TOKENS) / TOKENS_PER_IMAGE_512PX)
+function computeMaxImages(modelName: string): number {
+  const metadata = getModelMetadata(modelName)
+  if (!metadata) {
+    // 回退旧版硬编码值
+    return Math.floor((CONSERVATIVE_CONTEXT_BUDGET - TEXT_AND_RESPONSE_TOKENS) / TOKENS_PER_IMAGE_512PX)
+  }
+  return calculateImageBudget(metadata, TEXT_AND_RESPONSE_TOKENS)
 }
 
 /**
@@ -148,8 +157,8 @@ export class SummaryClient {
     const startTime = Date.now()
     const prompt = `你是任务摘要助手。用户在项目"${req.projectName}"（${req.projectDescription}）中工作了一段时间。\n\n窗口标题：\n${req.titles.slice(0, 5).join('\n')}\n\n请用一句话（不超过 50 字）总结用户在做什么。只输出摘要，不要解释。`
 
-    // 动态计算图片上限：4096 context - 1500 文本 = 2596，每张 512px 图约 500 token，取 5
-    const maxImages = computeMaxImages()
+    // 动态计算图片上限：基于模型元数据（qwen3-vl:2b=5, :8b=60）
+    const maxImages = computeMaxImages(this.config.model)
     const selectedPaths = uniformSample(req.screenshotPaths, maxImages)
 
     // 逐张读取并缩放（await 完成后再拼请求体）；单张失败只跳过这一张

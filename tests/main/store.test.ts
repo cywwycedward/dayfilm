@@ -176,7 +176,7 @@ describe('保留边界与保留期内的空日期', () => {
     expect(retained).toContain(cutoff)
     expect(retained).not.toContain(EXPIRED)
     // 清理器与 keptDays() 同一口径：只删保留边界之前的日文件
-    expect(cleanupExpired(store, RETENTION_DAYS, NOW).removed).toEqual([EXPIRED])
+    expect(cleanupExpired(store, null, null, RETENTION_DAYS, NOW).removed).toEqual([EXPIRED])
   })
 
   it('保留期内没有日文件：只是没有命中，不是超出保留范围', () => {
