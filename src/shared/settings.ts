@@ -32,6 +32,20 @@ export interface AiSettings {
 }
 
 /** 单个模型的本地配置：分类与摘要各一份，两套接口互不影响。 */
+/** Provider 配置：为未来多来源铺路，单个 provider 可以同时服务分类与摘要。 */
+export interface ProviderConfig {
+  /** 显示名 */
+  name: string
+  /** 只接受 loopback（localhost / 127.0.0.1 / [::1]）的 http(s) 地址；空串表示未配置 */
+  baseUrl: string
+  /** 协议判别式：决定请求路径与格式 */
+  api: 'ollama-systemone' | 'ollama-chat'
+  /** API key（本地 Ollama 可留空）；支持 "$ENV_VAR" 插值 */
+  apiKey?: string
+  /** 单次请求超时（毫秒），夹到 5s–120s */
+  timeout: number
+}
+
 export interface LocalAiModelSettings {
   /** 只接受 loopback（localhost / 127.0.0.1 / [::1]）的 http(s) 地址；空串表示未配置 */
   baseUrl: string
@@ -45,10 +59,15 @@ export interface LocalAiModelSettings {
  * 本地项目 AI（v5.1 双模型）：分类（Decision/System One）与摘要（Vision Chat）
  * 是两个模型、两套接口，分别配置。旧扁平字段（baseUrl/model/timeoutMs 与
  * classifyModel/summaryModel/keepAliveSec）在 normalizeLocalAi 里迁移，不丢失。
+ *
+ * v5.2 新增 provider 注册表（可选）：支持多来源，为未来接入 LM Studio / 云端铺路。
+ * 旧配置仍然可用，自动转换为 providers 格式。
  */
 export interface LocalAiSettings {
   /** 启用后采集协调器才会接线并发出请求；模型不可用时显示降级，不隐藏开关 */
   enabled: boolean
+  /** Provider 注册表（可选）：id → 配置；旧配置迁移时自动生成 'ollama-local' */
+  providers?: Record<string, ProviderConfig>
   /** 分类：Decision / System One 接口（POST /v1/systemone） */
   classify: LocalAiModelSettings & {
     /** 分类置信度低于此值时不落 project_id（0..1） */

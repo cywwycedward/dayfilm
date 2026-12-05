@@ -102,7 +102,7 @@ describe('整链集成', () => {
 
     expect(store.listDays()).toEqual([DATE])
     // 保留期内的数据不会被清理
-    expect(cleanupExpired(store, 7, T0 + 8000)).toEqual({ removed: [], errors: [] })
+    expect(cleanupExpired(store, null, null, 7, T0 + 8000)).toEqual({ removed: [], errors: [] })
   })
 
   it('away 采样进中场休息：实时镜头为空，计数不变', () => {
