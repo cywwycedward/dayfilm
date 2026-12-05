@@ -218,26 +218,25 @@ localAi: {
    - 窗口内截图 ≤5 张：全部发送
    - 窗口内截图 >5 张：均匀采样 5 张（stride = length / 5）
 
-4. **图片 resize**（placeholder）：
-   - 目标：max 512px，保持宽高比
-   - 当前：返回原图（TODO: 安装 sharp 库实现）
+4. **图片 resize（已实现，非 placeholder）**：
+   - `sharp` 异步缩放：最长边 512px、`fit: inside` + `withoutEnlargement`、JPEG 质量 82
+   - 缩放完成（await）后才拼请求体；原图文件不动，只在内存缩放
+   - 单张读取/解码/缩放失败只跳过这一张，不放弃整个摘要
+   - 日志记录实际选择数：`[SummaryClient] images: X/Y selected of Z in window (budget N)`
 
 **测试更新**:
-- `tests/main/summary-client.test.ts`：期望从 8 张改为 5 张
-- 所有测试通过（63 文件 828 例）
+- `tests/main/summary-client.test.ts`：动态上限 5 张（非硬编码 8）、真实图缩放断言（发送的是 ≤512px JPEG，640×360 实测缩到 512×288）、单张损坏跳过其余照发、不超上限时不抽样
+- 全部测试通过（63 文件 830 例 + perf 1 例）
 
-**文档更新**:
-- `docs/specs/dayfilm-v5-ai-project.md`：反映动态上限
-- `docs/delegate/ai-mvp-status.md`：本节
-
-**实际效果**:
-- 15 分钟窗口（约 180 次采样）→ 选择 5 张代表性截图
-- 避免 context 超限导致 400 错误
-- 仍保持足够视觉上下文供模型理解
+**真实验证（qwen3-vl:2b，用户重启 Ollama 后重拉模型）**:
+- 临时测试（env 门控，运行后删除）：窗口内 20 张真实截图（640×400 合成代码截图）
+- 结果：`images: 5/5 selected of 20 in window (budget 5)`
+- 真实模型返回：`summary="在编辑器中编写多个函数代码"`，`usedImages=true`，`latencyMs=3088`（预热后）
+- **无 400**：5 张 512px JPEG 在 4096 context 下被正常接受并产生真实视觉摘要
+- 模型常驻：请求后 `ollama ps` 显示 qwen3-vl:2b `100% GPU / Until=Forever`
 
 **未验证项**:
-- 真实 qwen3-vl:2b 在长窗口/多截图场景下是否还有 400（需真机测试）
-- sharp resize 实现（当前 placeholder 返回原图）
+- 更大窗口（如 60 张截图均匀采样）与更小 context 的边界情况（公式保守，可后续用真实视觉 token 数校准）
 
 ---
 

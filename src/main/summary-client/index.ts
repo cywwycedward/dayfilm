@@ -13,6 +13,7 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import sharp from 'sharp'
 
 export interface SummaryClientConfig {
   baseUrl: string // 例如 http://127.0.0.1:11434/v1（无 /v1 后缀也会归一）
@@ -47,6 +48,8 @@ const CONSERVATIVE_CONTEXT_BUDGET = 4096
 const TEXT_AND_RESPONSE_TOKENS = 1500
 const TOKENS_PER_IMAGE_512PX = 500
 const MAX_IMAGE_DIMENSION = 512
+/** JPEG 质量：80–85 折中视觉 token 与清晰度（任务书口径）。 */
+const JPEG_QUALITY = 82
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]']
 
 export function isLoopbackUrl(value: string): boolean {
@@ -113,16 +116,21 @@ function uniformSample<T>(items: T[], maxCount: number): T[] {
 }
 
 /**
- * 调整图片尺寸到 max 512px（保持宽高比）。
- * 注意：需要 sharp 或类似库，这里先返回原始 base64（placeholder）。
- * 实际实现需要安装 sharp 并调整。
+ * 真实异步缩放：最长边 512px（fit inside，不放大）、JPEG 质量 82。
+ * 只在内存中缩放，原图文件不动。解码/缩放失败返回 null（调用方跳过该张，不放弃整个摘要）。
  */
-function resizeImage(_base64: string, _maxDimension: number): string {
-  // TODO: 使用 sharp 调整尺寸
-  // const buffer = Buffer.from(base64, 'base64')
-  // const resized = await sharp(buffer).resize(maxDimension, maxDimension, { fit: 'inside' }).jpeg().toBuffer()
-  // return resized.toString('base64')
-  return _base64 // placeholder: 返回原图
+async function resizeImage(base64: string): Promise<string | null> {
+  try {
+    const buffer = Buffer.from(base64, 'base64')
+    const resized = await sharp(buffer)
+      .resize(MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: JPEG_QUALITY })
+      .toBuffer()
+    return resized.toString('base64')
+  } catch (error) {
+    console.warn('[SummaryClient] Image resize failed, skipping:', error instanceof Error ? error.message : error)
+    return null
+  }
 }
 
 export class SummaryClient {
@@ -143,14 +151,19 @@ export class SummaryClient {
     // 动态计算图片上限：4096 context - 1500 文本 = 2596，每张 512px 图约 500 token，取 5
     const maxImages = computeMaxImages()
     const selectedPaths = uniformSample(req.screenshotPaths, maxImages)
-    
+
+    // 逐张读取并缩放（await 完成后再拼请求体）；单张失败只跳过这一张
     const images: string[] = []
     for (const path of selectedPaths) {
       const base64 = readImageAsBase64(this.config.screenshotBaseDir, path)
-      if (base64) {
-        const resized = resizeImage(base64, MAX_IMAGE_DIMENSION)
-        images.push(resized)
-      }
+      if (!base64) continue
+      const resized = await resizeImage(base64)
+      if (resized) images.push(resized)
+    }
+    if (req.screenshotPaths.length > 0) {
+      console.log(
+        `[SummaryClient] images: ${images.length}/${selectedPaths.length} selected of ${req.screenshotPaths.length} in window (budget ${maxImages})`
+      )
     }
 
     // 优先 OpenAI 兼容端点（任务书口径）

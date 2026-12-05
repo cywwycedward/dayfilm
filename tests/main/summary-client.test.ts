@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import sharp from 'sharp'
 import { SummaryClient, probeSummary } from '../../src/main/summary-client'
 
 let tempDir: string
@@ -55,6 +56,25 @@ const REQUEST = {
   titles: ['app.ts', 'main.ts', 'style.css']
 }
 
+/** 生成真实图片文件：640×360 的彩色 PNG（发送前会被缩到 ≤512px）。 */
+async function writeRealImage(path: string, hue: number): Promise<void> {
+  const buffer = await sharp({
+    create: { width: 640, height: 360, channels: 3, background: { r: 40 + hue, g: 80, b: 120 } }
+  })
+    .png()
+    .toBuffer()
+  writeFileSync(path, buffer)
+}
+
+/** 从请求体里取出第 index 张 image_url 的 base64 并解码尺寸。 */
+async function sentImageMeta(body: Record<string, unknown>, index: number): Promise<{ width: number; height: number; format: string }> {
+  const message = (body.messages as Array<{ content: Array<{ type: string; image_url?: { url: string } }> }>)[0]
+  const url = message.content.filter((part) => part.type === 'image_url')[index].image_url!.url
+  const base64 = url.replace(/^data:image\/jpeg;base64,/, '')
+  const meta = await sharp(Buffer.from(base64, 'base64')).metadata()
+  return { width: meta.width ?? 0, height: meta.height ?? 0, format: meta.format ?? '' }
+}
+
 describe('SummaryClient.summarize', () => {
   test('/v1 返回 content 直接使用，keep_alive -1 常驻', async () => {
     const calls = stubFetch([
@@ -94,9 +114,9 @@ describe('SummaryClient.summarize', () => {
     expect(calls[1].body.stream).toBe(false)
   })
 
-  test('带截图时动态上限（4096 context 下约 5 张），data URL 与 raw base64 各按接口形态', async () => {
+  test('带截图时动态上限（4096 context 下约 5 张）且每张缩到 ≤512px JPEG', async () => {
     for (let index = 0; index < 10; index += 1) {
-      writeFileSync(join(tempDir, `shot-${index}.jpg`), Buffer.from([index]))
+      await writeRealImage(join(tempDir, `shot-${index}.png`), index * 20)
     }
     const calls = stubFetch([() => ({ json: { choices: [{ message: { content: '有图摘要' } }] } })])
     const client = new SummaryClient({
@@ -107,14 +127,60 @@ describe('SummaryClient.summarize', () => {
     })
     const result = await client.summarize({
       ...REQUEST,
-      screenshotPaths: Array.from({ length: 10 }, (_, i) => `shot-${i}.jpg`)
+      screenshotPaths: Array.from({ length: 10 }, (_, i) => `shot-${i}.png`)
     })
     expect(result.summary).toBe('有图摘要')
     expect(result.usedImages).toBe(true)
     expect(calls[0].url).toBe('http://127.0.0.1:11434/v1/chat/completions')
     const content = (calls[0].body.messages as Array<{ content: Array<{ type: string }> }>)[0].content
-    // 动态上限：(4096 - 1500) / 500 = 5
+    // 动态上限：(4096 - 1500) / 500 = 5，不是硬编码 8
     expect(content.filter((part) => part.type === 'image_url')).toHaveLength(5)
+    // 真实缩放：640×360 → 512×288 的 JPEG
+    const meta = await sentImageMeta(calls[0].body, 0)
+    expect(meta.format).toBe('jpeg')
+    expect(meta.width).toBeLessThanOrEqual(512)
+    expect(meta.height).toBeLessThanOrEqual(512)
+    expect(meta.width).toBe(512)
+  })
+
+  test('单张图损坏时跳过，其余照常发送', async () => {
+    await writeRealImage(join(tempDir, 'good-0.png'), 10)
+    await writeRealImage(join(tempDir, 'good-1.png'), 60)
+    await writeRealImage(join(tempDir, 'good-2.png'), 110)
+    writeFileSync(join(tempDir, 'bad.png'), Buffer.from([1, 2, 3, 4])) // 不是合法图片
+    const calls = stubFetch([() => ({ json: { choices: [{ message: { content: '三张图的摘要' } }] } })])
+    const client = new SummaryClient({
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      model: 'qwen3-vl:2b',
+      timeout: 30_000,
+      screenshotBaseDir: tempDir
+    })
+    const result = await client.summarize({
+      ...REQUEST,
+      screenshotPaths: ['good-0.png', 'bad.png', 'good-1.png', 'good-2.png']
+    })
+    expect(result.usedImages).toBe(true)
+    const content = (calls[0].body.messages as Array<{ content: Array<{ type: string }> }>)[0].content
+    expect(content.filter((part) => part.type === 'image_url')).toHaveLength(3)
+  })
+
+  test('窗口内截图数不超过上限时全用（不抽样）', async () => {
+    for (let index = 0; index < 3; index += 1) {
+      await writeRealImage(join(tempDir, `few-${index}.png`), index * 30)
+    }
+    const calls = stubFetch([() => ({ json: { choices: [{ message: { content: '三张全用' } }] } })])
+    const client = new SummaryClient({
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      model: 'qwen3-vl:2b',
+      timeout: 30_000,
+      screenshotBaseDir: tempDir
+    })
+    await client.summarize({
+      ...REQUEST,
+      screenshotPaths: ['few-0.png', 'few-1.png', 'few-2.png']
+    })
+    const content = (calls[0].body.messages as Array<{ content: Array<{ type: string }> }>)[0].content
+    expect(content.filter((part) => part.type === 'image_url')).toHaveLength(3)
   })
 
   test('两个接口都失败时确定性降级', async () => {
