@@ -1859,6 +1859,49 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   white-space: nowrap;
 }
 
+/* Provider 列表 */
+.provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  margin-bottom: var(--s3);
+  list-style: none;
+  padding: 0;
+}
+
+.provider-list li {
+  display: grid;
+  grid-template-columns: 1fr 2fr auto auto;
+  gap: var(--s2);
+  align-items: center;
+  padding: var(--s2);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+}
+
+.provider-list span {
+  font: 400 11px/1.4 var(--font-mono);
+  color: rgba(236, 231, 220, 0.8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.provider-list button {
+  padding: 4px 8px;
+  font-size: 10px;
+  border: 1px solid var(--hairline);
+  background: transparent;
+  color: rgba(236, 231, 220, 0.6);
+  cursor: pointer;
+  border-radius: 3px;
+}
+
+.provider-list button:hover {
+  background: rgba(236, 231, 220, 0.05);
+  color: rgba(236, 231, 220, 0.9);
+}
+
 /* 故事线候选（v3）：草稿行，确认后才进 settings.projects */
 .candidates {
   display: flex;

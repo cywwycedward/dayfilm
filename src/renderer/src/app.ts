@@ -364,6 +364,10 @@ interface Ui {
   localAiStats: HTMLElement
   shotStats: HTMLElement
   clearShots: HTMLButtonElement
+  providerList: HTMLElement
+  addProvider: HTMLButtonElement
+  classifyProvider: HTMLSelectElement
+  summaryProvider: HTMLSelectElement
 }
 
 let state!: State
@@ -633,7 +637,11 @@ function collect(root: HTMLElement): Ui {
     localAiWindow: pick<HTMLElement>('localAiWindow'),
     localAiStats: pick<HTMLElement>('localAiStats'),
     shotStats: pick<HTMLElement>('shotStats'),
-    clearShots: pick<HTMLButtonElement>('clearShots')
+    clearShots: pick<HTMLButtonElement>('clearShots'),
+    providerList: pick<HTMLElement>('providerList'),
+    addProvider: pick<HTMLButtonElement>('addProvider'),
+    classifyProvider: pick<HTMLSelectElement>('classifyProvider'),
+    summaryProvider: pick<HTMLSelectElement>('summaryProvider')
   }
 }
 
@@ -1862,6 +1870,9 @@ function renderSettings(): void {
   void loadProjects()
   renderAiSettings()
   renderLocalAiSettings()
+  renderProviders()
+  renderClassifyProviderSelect()
+  renderSummaryProviderSelect()
   renderSettingsSection()
   // 导航上只写数量：有几条项目，扫一眼就知道状态
   ui.navCountProjects.textContent = state.projects.length > 0 ? String(state.projects.length) : ''
@@ -3114,6 +3125,147 @@ async function clearShots(): Promise<void> {
   }
 }
 
+/* Provider 管理 ------------------------------------------------------ */
+
+function renderProviders(): void {
+  const providers = state.settings.localAi.providers || {}
+  ui.providerList.innerHTML = ''
+  Object.entries(providers).forEach(([id, config]) => {
+    const li = node('li')
+    const nameSpan = node('span', '', config.name)
+    const urlSpan = node('span', '', config.baseUrl)
+    const editBtn = node('button', '', '编辑')
+    editBtn.dataset.action = 'edit'
+    editBtn.dataset.id = id
+    const deleteBtn = node('button', '', '删除')
+    deleteBtn.dataset.action = 'delete'
+    deleteBtn.dataset.id = id
+    li.append(nameSpan, urlSpan, editBtn, deleteBtn)
+    ui.providerList.appendChild(li)
+  })
+}
+
+function renderClassifyProviderSelect(): void {
+  const providers = state.settings.localAi.providers || {}
+  const options = Object.entries(providers)
+    .filter(([, config]) => config.api === 'ollama-systemone')
+    .map(([id, config]) => `<option value="${id}">${config.name}</option>`)
+
+  ui.classifyProvider.innerHTML = `
+    <option value="">(直接配置 URL)</option>
+    ${options.join('')}
+  `
+
+  ui.classifyProvider.value = state.settings.localAi.classify.providerId || ''
+}
+
+function renderSummaryProviderSelect(): void {
+  const providers = state.settings.localAi.providers || {}
+  const options = Object.entries(providers)
+    .filter(([, config]) => config.api === 'ollama-chat')
+    .map(([id, config]) => `<option value="${id}">${config.name}</option>`)
+
+  ui.summaryProvider.innerHTML = `
+    <option value="">(直接配置 URL)</option>
+    ${options.join('')}
+  `
+
+  ui.summaryProvider.value = state.settings.localAi.summarize.providerId || ''
+}
+
+async function addProviderDialog(): Promise<void> {
+  const name = prompt('提供商名称')
+  if (!name) return
+
+  const baseUrl = prompt('Base URL (例如 http://127.0.0.1:11434)')
+  if (!baseUrl) return
+
+  const api: 'ollama-systemone' | 'ollama-chat' = confirm('使用 System One API？\n确定=System One，取消=Chat API')
+    ? 'ollama-systemone'
+    : 'ollama-chat'
+
+  const id = `provider-${Date.now()}`
+  const provider = {
+    name,
+    baseUrl,
+    api,
+    timeout: 60000
+  }
+
+  try {
+    await applySettings({
+      localAi: {
+        ...state.settings.localAi,
+        providers: {
+          ...(state.settings.localAi.providers || {}),
+          [id]: provider
+        }
+      }
+    })
+
+    renderProviders()
+    renderClassifyProviderSelect()
+    renderSummaryProviderSelect()
+    setPanelStatus('提供商已添加', 'ok')
+  } catch (err) {
+    setPanelStatus(`添加失败: ${err}`, 'error')
+  }
+}
+
+async function editProviderDialog(id: string): Promise<void> {
+  const provider = state.settings.localAi.providers?.[id]
+  if (!provider) return
+
+  const name = prompt('提供商名称', provider.name)
+  if (!name) return
+
+  const baseUrl = prompt('Base URL', provider.baseUrl)
+  if (!baseUrl) return
+
+  try {
+    await applySettings({
+      localAi: {
+        ...state.settings.localAi,
+        providers: {
+          ...(state.settings.localAi.providers || {}),
+          [id]: { ...provider, name, baseUrl }
+        }
+      }
+    })
+
+    renderProviders()
+    renderClassifyProviderSelect()
+    renderSummaryProviderSelect()
+    setPanelStatus('提供商已更新', 'ok')
+  } catch (err) {
+    setPanelStatus(`更新失败: ${err}`, 'error')
+  }
+}
+
+async function deleteProviderDialog(id: string): Promise<void> {
+  const provider = state.settings.localAi.providers?.[id]
+  if (!provider) return
+
+  if (!confirm(`确定删除提供商「${provider.name}」？`)) return
+
+  try {
+    const { [id]: _, ...rest } = state.settings.localAi.providers || {}
+    await applySettings({
+      localAi: {
+        ...state.settings.localAi,
+        providers: rest
+      }
+    })
+
+    renderProviders()
+    renderClassifyProviderSelect()
+    renderSummaryProviderSelect()
+    setPanelStatus('提供商已删除', 'ok')
+  } catch (err) {
+    setPanelStatus(`删除失败: ${err}`, 'error')
+  }
+}
+
 /* 一周电----------------------------------------------------------- */
 
 function shiftDate(dateISO: string, days: number): string {
@@ -3689,6 +3841,62 @@ function bindEvents(): void {
   })
   ui.clearShots.addEventListener('click', () => {
     void clearShots()
+  })
+  ui.addProvider.addEventListener('click', () => {
+    void addProviderDialog()
+  })
+  ui.providerList.addEventListener('click', (event) => {
+    const target = event.target
+    if (!(target instanceof HTMLElement)) return
+
+    const button = target.closest<HTMLButtonElement>('button')
+    if (!button) return
+
+    const action = button.dataset.action
+    const id = button.dataset.id
+    if (!id) return
+
+    if (action === 'edit') {
+      void editProviderDialog(id)
+    } else if (action === 'delete') {
+      void deleteProviderDialog(id)
+    }
+  })
+  ui.classifyProvider.addEventListener('change', async () => {
+    const providerId = ui.classifyProvider.value || undefined
+
+    try {
+      await applySettings({
+        localAi: {
+          ...state.settings.localAi,
+          classify: {
+            ...state.settings.localAi.classify,
+            providerId
+          }
+        }
+      })
+      setPanelStatus('分类 provider 已更新', 'ok')
+    } catch (err) {
+      setPanelStatus(`更新失败: ${err}`, 'error')
+    }
+  })
+  ui.summaryProvider.addEventListener('change', async () => {
+    const providerId = ui.summaryProvider.value || undefined
+
+    try {
+      await applySettings({
+        localAi: {
+          ...state.settings.localAi,
+          summarize: {
+            ...state.settings.localAi.summarize,
+            providerId
+          }
+        }
+      })
+      setPanelStatus('摘要 provider 已更新', 'ok')
+    } catch (err) {
+      setPanelStatus(`更新失败: ${err}`, 'error')
+    }
   })
   ui.aiProbe.addEventListener('click', () => {
     void probeAi()

@@ -380,11 +380,19 @@
                 <div class="project-list" id="projectList"></div>
                 <button class="btn btn--primary" id="addProject" type="button">添加项目</button>
 
+                <h3 style="margin-top: 24px">AI 提供商</h3>
+                <ul class="provider-list" id="providerList"></ul>
+                <button class="btn btn--primary" id="addProvider" type="button">+ 添加提供商</button>
+
                 <h3 style="margin-top: 24px">AI 分类与摘要（两个本地模型）</h3>
                 <label class="switch"><input type="checkbox" id="localAiEnabled" /><span>启用 AI 分类与截图</span></label>
 
                 <h4>分类模型（Decision / systemone）</h4>
                 <div class="kv">
+                  <label class="kv__label" for="classifyProvider">Provider</label>
+                  <select class="kv__input" id="classifyProvider">
+                    <option value="">(直接配置 URL)</option>
+                  </select>
                   <label class="kv__label" for="localAiClassifyUrl">地址（仅本机）</label>
                   <input class="kv__input" id="localAiClassifyUrl" type="text" placeholder="http://127.0.0.1:11434" autocomplete="off" spellcheck="false" />
                   <label class="kv__label" for="localAiClassifyModel">模型</label>
@@ -400,6 +408,10 @@
 
                 <h4>摘要模型（Vision Chat）</h4>
                 <div class="kv">
+                  <label class="kv__label" for="summaryProvider">Provider</label>
+                  <select class="kv__input" id="summaryProvider">
+                    <option value="">(直接配置 URL)</option>
+                  </select>
                   <label class="kv__label" for="localAiSummaryUrl">地址（仅本机）</label>
                   <input class="kv__input" id="localAiSummaryUrl" type="text" placeholder="http://127.0.0.1:11434/v1" autocomplete="off" spellcheck="false" />
                   <label class="kv__label" for="localAiSummaryModel">模型</label>
