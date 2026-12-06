@@ -865,6 +865,16 @@ if (app.requestSingleInstanceLock()) {
     
     // Migrate legacy ProjectRule terms to SQLite projects
     await migrateProjectRules(settings.get().projects, sqliteStore)
+    
+    // v5.2: Migrate legacy localAi flat config to providers format
+    const currentSettings = settings.get()
+    const { migrateToProviders, needsMigration: needsAiMigration } = await import('./settings/normalize')
+    if (needsAiMigration(currentSettings.localAi)) {
+      console.log('[dayfilm] 迁移旧 AI 配置到 providers 格式...')
+      const migratedLocalAi = migrateToProviders(currentSettings.localAi)
+      settings.update({ localAi: migratedLocalAi })
+      console.log('[dayfilm] AI 配置迁移完成')
+    }
     cache = new DayCache({
       load: (date) => store.readDay(date),
       loadSqlite: (date) => sqliteStore.readDaySamples(date),

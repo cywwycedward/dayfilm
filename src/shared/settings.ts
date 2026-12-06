@@ -72,11 +72,15 @@ export interface LocalAiSettings {
   classify: LocalAiModelSettings & {
     /** 分类置信度低于此值时不落 project_id（0..1） */
     minConfidence: number
+    /** v5.2: 引用 providers 的 key（可选）；未设置时回退到 baseUrl */
+    providerId?: string
   }
   /** 摘要：Vision Chat 接口（优先 /v1/chat/completions，空响应回退原生 /api/chat） */
   summarize: LocalAiModelSettings & {
     /** 摘要回看窗口（分钟）：10 / 15 / 20 */
     summaryWindowMin: number
+    /** v5.2: 引用 providers 的 key（可选）；未设置时回退到 baseUrl */
+    providerId?: string
   }
 }
 
